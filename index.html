@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Chaos Canvas</title>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { darkMode: 'class' };
+  </script>
+  <script src="https://unpkg.com/konva@9.3.6/konva.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles/main.css" />
+
+  <script defer src="js/config.js"></script>
+  <script defer src="js/state.js"></script>
+  <script defer src="js/inspector.js"></script>
+  <script defer src="js/backend.js"></script>
+  <script defer src="js/canvas.js"></script>
+  <script defer src="js/presence.js"></script>
+  <script defer src="js/ui.js"></script>
+  <script defer src="js/app.js"></script>
+</head>
+<body class="h-screen w-screen overflow-hidden select-none bg-slate-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+
+  <!-- ==================== 1. MAIN CANVAS AREA ==================== -->
+  <div id="app-shell" class="relative h-full w-full canvas-grid-light transition-colors duration-200">
+    <div id="konva-container" class="absolute inset-0 touch-none"></div>
+
+    <!-- เลเยอร์แสดงเคอร์เซอร์เพื่อนที่ออนไลน์จริง -->
+    <div id="cursors-layer" class="pointer-events-none absolute inset-0 overflow-hidden z-10"></div>
+
+    <!-- ==================== TOP FLOATING BAR ==================== -->
+    <header class="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+      <!-- ซ้าย: ตัวนับถอยหลัง + สลับห้องไร้รหัสผ่าน -->
+      <div id="top-left-pill" class="pointer-events-auto flex items-center gap-2 rounded-2xl border border-zinc-200/80 bg-white/90 px-3 py-2 shadow-sm backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-900/90">
+        <span id="countdown-badge" class="flex items-center gap-1 rounded-lg bg-rose-500/10 px-2 py-1 text-xs font-bold text-rose-600 dark:text-rose-400 font-mono-code">
+          👑 ถาวร (VIP)
+        </span>
+        <div class="h-4 w-[1px] bg-zinc-300/60 dark:bg-zinc-700"></div>
+        <button id="room-btn" type="button" class="flex items-center gap-1.5 text-sm font-semibold hover:opacity-80">
+          <span id="room-name-label">🌐 ห้องสาธารณะกลาง</span>
+          <span class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">เปิดอิสระ</span>
+        </button>
+      </div>
+
+      <!-- กลาง: ชื่อเล่นผู้มาเยือน -->
+      <div id="top-mid-pill" class="pointer-events-auto flex items-center gap-2 rounded-2xl border border-zinc-200/80 bg-white/90 px-3 py-1.5 shadow-sm backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-900/90">
+        <span class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
+        <span class="text-xs opacity-70 hidden sm:inline">คุณคือ:</span>
+        <button id="nickname-btn" type="button" class="text-xs font-bold underline decoration-dotted hover:text-indigo-600 dark:hover:text-indigo-400">
+          ผู้มาเยือน
+        </button>
+      </div>
+
+      <!-- ขวา: ดูระบบหลังบ้าน / ออนไลน์ / ธีม / แชร์ลิงก์ / Export -->
+      <div id="top-right-pill" class="pointer-events-auto flex items-center gap-1.5 rounded-2xl border border-zinc-200/80 bg-white/90 p-1.5 shadow-sm backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-900/90">
+        <button id="sys-toggle-btn" type="button" class="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-indigo-700 transition">
+          <span>⚙️ ดูระบบหลังบ้าน</span>
+        </button>
+        <button id="bot-toggle-btn" type="button" class="rounded-xl px-2.5 py-1.5 text-xs font-semibold hover:bg-zinc-200/50 dark:hover:bg-zinc-800 transition" title="เปิด/ปิดการแสดงเคอร์เซอร์เพื่อน">
+          👥 ออนไลน์ (1)
+        </button>
+        <button id="theme-btn" type="button" class="rounded-xl p-1.5 text-sm hover:bg-zinc-200/50 dark:hover:bg-zinc-800 transition" title="สลับโหมดสว่าง/มืด">
+          🌓
+        </button>
+        <button id="share-btn" type="button" class="rounded-xl bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300 transition">
+          🔗 แชร์ลิงก์
+        </button>
+        <button id="export-btn" type="button" class="rounded-xl border border-zinc-300/80 dark:border-zinc-700 px-2.5 py-1.5 text-xs font-semibold hover:bg-zinc-200/50 dark:hover:bg-zinc-800 transition">
+          📸 เซฟรูป
+        </button>
+      </div>
+    </header>
+
+    <!-- แบนเนอร์แจ้งเตือนเมื่อห้องหมดเวลา 24 ชม. -->
+    <div id="locked-banner" class="hidden absolute top-16 left-1/2 -translate-x-1/2 z-20 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-lg">
+      🔒 ห้องนี้หมดอายุ 24 ชั่วโมงแล้ว (อ่านอย่างเดียว — อัปเกรด VIP เพื่อปลดล็อกถาวร)
+    </div>
+
+    <!-- ==================== QUICK TYPE BAR ==================== -->
+    <div class="absolute bottom-24 left-1/2 -translate-x-1/2 z-20 w-[92%] max-w-md pointer-events-auto">
+      <form id="quick-type-form" class="flex items-center gap-2 rounded-2xl border border-zinc-200/90 bg-white/95 p-1.5 shadow-lg backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-900/95">
+        <input
+          id="quick-input"
+          type="text"
+          maxlength="120"
+          placeholder="พิมพ์ข้อความแล้วกด Enter เพื่อแปะลงบอร์ดทันที..."
+          class="w-full bg-transparent px-3 py-1.5 text-sm outline-none placeholder:text-zinc-400"
+        />
+        <button id="quick-submit-btn" type="submit" class="shrink-0 rounded-xl bg-amber-400 px-3.5 py-1.5 text-xs font-bold text-zinc-950 hover:bg-amber-300 active:scale-95 transition">
+          แปะโน้ต +
+        </button>
+      </form>
+    </div>
+
+    <!-- ==================== ADAPTIVE BOTTOM DOCK ==================== -->
+    <footer class="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[96vw]">
+      <div id="bottom-dock" class="flex items-center gap-1.5 rounded-2xl border border-zinc-200/90 bg-white/95 p-1.5 shadow-xl backdrop-blur-md overflow-x-auto no-scrollbar dark:border-zinc-800 dark:bg-zinc-900/95">
+        <button data-tool="select" type="button" class="tool-btn flex items-center gap-1.5 rounded-xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 px-3.5 py-2 text-xs font-bold transition-all shrink-0">
+          <span>👆</span><span>เลื่อน/จับ</span>
+        </button>
+        <button data-tool="draw" type="button" class="tool-btn flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-all shrink-0">
+          <span>✏️</span><span>วาดรูป</span>
+        </button>
+        <button data-tool="note" type="button" class="tool-btn flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-all shrink-0">
+          <span>📝</span><span>แตะวางโน้ต</span>
+        </button>
+        <button data-tool="sticker" type="button" class="tool-btn flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-all shrink-0">
+          <span>🤣</span><span>สุ่มมีม</span>
+        </button>
+        <button data-tool="chaos" type="button" class="tool-btn flex items-center gap-1.5 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 px-3.5 py-2 text-xs font-bold hover:bg-rose-500/20 transition-all shrink-0">
+          <span>💣</span><span>ป่วน!</span>
+        </button>
+
+        <button id="delete-selected-btn" type="button" class="hidden items-center gap-1 rounded-xl bg-red-500/10 text-red-600 dark:text-red-400 px-3 py-2 text-xs font-bold hover:bg-red-500/20 transition-all shrink-0" title="ลบรายการที่เลือก (Del)">
+          <span>🗑️</span><span>ลบ</span>
+        </button>
+
+        <div class="h-5 w-[1px] bg-zinc-300/60 dark:bg-zinc-700 mx-1 shrink-0"></div>
+
+        <div id="color-picker" class="flex items-center gap-2 px-1 shrink-0"></div>
+
+        <button id="vip-btn" type="button" class="ml-1 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-3 py-2 text-xs font-bold text-white shadow-sm hover:opacity-90 shrink-0">
+          👑 VIP
+        </button>
+      </div>
+    </footer>
+
+    <!-- Toast แจ้งเตือน -->
+    <div id="toast" class="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50 rounded-full bg-zinc-900 dark:bg-zinc-100 px-4 py-2 text-xs font-semibold text-white dark:text-zinc-900 opacity-0 shadow-lg transition-opacity duration-200">
+      แจ้งเตือน
+    </div>
+  </div>
+
+  <!-- ==================== 2. SYSTEM INSPECTOR DRAWER ==================== -->
+  <aside id="system-drawer" class="fixed top-0 right-0 z-40 h-full w-full max-w-lg translate-x-full border-l border-zinc-800 bg-zinc-950/95 text-zinc-100 shadow-2xl backdrop-blur-xl transition-transform duration-300 flex flex-col">
+    <div class="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
+      <div class="space-y-1">
+        <h2 class="text-sm font-bold text-indigo-400">⚙️ Chaos Canvas — System Monitor</h2>
+        <span id="conn-status-badge" class="inline-block rounded-lg bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-400">
+          🟡 Checking Connection...
+        </span>
+      </div>
+      <button id="sys-close-btn" type="button" class="rounded-lg bg-zinc-800 px-2.5 py-1 text-xs font-bold hover:bg-zinc-700">✕ ปิด</button>
+    </div>
+
+    <div class="flex border-b border-zinc-800 bg-zinc-900/60 px-2 pt-2 gap-1 text-xs">
+      <button id="tab-live" data-tab="live" type="button" class="sys-tab rounded-t-lg bg-zinc-800 px-3 py-2 font-bold text-white">📡 Live Events</button>
+      <button id="tab-db" data-tab="db" type="button" class="sys-tab rounded-t-lg px-3 py-2 font-semibold text-zinc-400 hover:text-white">🗄️ Database State</button>
+      <button id="tab-arch" data-tab="arch" type="button" class="sys-tab rounded-t-lg px-3 py-2 font-semibold text-zinc-400 hover:text-white">🔌 เชื่อมต่อ Realtime</button>
+    </div>
+
+    <!-- แท็บ 1: Live Events -->
+    <div id="panel-live" class="sys-panel flex-1 overflow-y-auto p-4 space-y-3">
+      <div class="grid grid-cols-3 gap-2 text-center">
+        <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-2.5">
+          <div class="text-[10px] text-zinc-400">วัตถุบนกระดาน</div>
+          <div id="stat-items" class="text-lg font-bold text-amber-400 font-mono-code">0</div>
+        </div>
+        <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-2.5">
+          <div class="text-[10px] text-zinc-400">Events จริง</div>
+          <div id="stat-events" class="text-lg font-bold text-emerald-400 font-mono-code">0</div>
+        </div>
+        <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-2.5">
+          <div class="text-[10px] text-zinc-400">โหมดซิงค์</div>
+          <div id="stat-mode" class="text-lg font-bold text-sky-400 font-mono-code">Local</div>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-semibold text-zinc-300">บันทึกการซิงค์ข้อมูล (Event Log)</span>
+        <button id="clear-logs-btn" type="button" class="text-[11px] text-zinc-400 hover:text-white">ล้าง Log</button>
+      </div>
+      <div id="event-log-list" class="space-y-1.5 font-mono-code text-[11px]"></div>
+    </div>
+
+    <!-- แท็บ 2: Database State -->
+    <div id="panel-db" class="sys-panel hidden flex-1 overflow-y-auto p-4 space-y-3">
+      <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+        <div class="text-xs font-bold text-emerald-400 mb-1">ตาราง `rooms` (Active Room Record)</div>
+        <pre id="db-room-json" class="text-[11px] text-zinc-300 overflow-x-auto font-mono-code"></pre>
+      </div>
+      <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+        <div class="text-xs font-bold text-amber-400 mb-1">ตาราง `canvas_items` (Commit เฉพาะตอนปล่อยนิ้ว)</div>
+        <pre id="db-items-json" class="text-[11px] text-zinc-300 overflow-x-auto font-mono-code"></pre>
+      </div>
+    </div>
+
+    <!-- แท็บ 3: เชื่อมต่อ Supabase จริง -->
+    <div id="panel-arch" class="sys-panel hidden flex-1 overflow-y-auto p-4 space-y-3 text-xs leading-relaxed">
+      <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-3.5 space-y-2">
+        <h3 class="font-bold text-indigo-400">เชื่อมต่อ Supabase (Real-time ข้ามเครื่อง)</h3>
+        <p class="text-zinc-300">
+          บน Vercel ให้ตั้ง Environment Variables <code class="text-amber-300">SUPABASE_URL</code> และ
+          <code class="text-amber-300">SUPABASE_ANON_KEY</code> แล้วรัน SQL จาก <code class="text-emerald-300">supabase/schema.sql</code>
+        </p>
+        <form id="sb-connect-form" class="space-y-2 pt-2">
+          <input id="sb-url-input" type="url" placeholder="https://xxxx.supabase.co" required class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white outline-none focus:border-indigo-500" />
+          <input id="sb-key-input" type="text" placeholder="Supabase Publishable / Anon Key" required class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white outline-none focus:border-indigo-500" />
+          <button type="submit" class="w-full rounded-xl bg-indigo-600 py-2 text-xs font-bold text-white hover:bg-indigo-700">
+            เชื่อมต่อทันที
+          </button>
+        </form>
+      </div>
+
+      <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-3.5 space-y-1.5">
+        <h3 class="font-bold text-emerald-400">หลักการทำงานแบบ Production</h3>
+        <ul class="list-disc pl-4 text-zinc-300 space-y-1">
+          <li><strong>กระดานเริ่มว่าง 100%:</strong> ไม่มีข้อมูลปลอมหรือบอทจำลอง</li>
+          <li><strong>Cursor Broadcast:</strong> ส่งพิกัดเมาส์ผ่าน RAM (~50ms) ไม่เขียนลง DB</li>
+          <li><strong>Commit on Release:</strong> บันทึกลง Postgres เฉพาะตอนปล่อยนิ้ว/จบเส้นวาด</li>
+        </ul>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ==================== 3. MODALS ==================== -->
+  <!-- Modal เลือกห้อง -->
+  <div id="room-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+    <div class="w-full max-w-sm rounded-3xl bg-white dark:bg-zinc-900 p-5 text-zinc-900 dark:text-zinc-100 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold">🚪 เลือกห้องหรือสร้างลิงก์ใหม่</h3>
+        <button id="room-modal-close" type="button" class="text-zinc-400 hover:text-zinc-800 dark:hover:text-white">✕</button>
+      </div>
+      <p class="text-xs text-zinc-500 dark:text-zinc-400">ทุกห้องเข้าได้ทันทีโดยไม่ต้องใช้รหัสผ่าน เพียงส่งลิงก์ให้เพื่อน</p>
+
+      <div class="space-y-2">
+        <button id="join-public-btn" type="button" class="w-full flex items-center justify-between rounded-2xl border border-zinc-200 dark:border-zinc-700 p-3 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800">
+          <div>
+            <div class="text-sm font-bold">🌐 ห้องสาธารณะกลาง</div>
+            <div class="text-[11px] text-zinc-500 dark:text-zinc-400">ห้องกลางถาวร ทุกคนเข้ามาคุยร่วมกันได้ทันที</div>
+          </div>
+          <span class="text-xs font-bold text-emerald-600 dark:text-emerald-400">เข้าห้อง →</span>
+        </button>
+
+        <button id="create-private-btn" type="button" class="w-full flex items-center justify-between rounded-2xl bg-indigo-600 p-3 text-left text-white hover:bg-indigo-700">
+          <div>
+            <div class="text-sm font-bold">✨ สร้างห้องลิงก์ส่วนตัวใหม่</div>
+            <div class="text-[11px] text-indigo-200">สุ่ม URL ใหม่สำหรับแก๊งเพื่อน (อายุ 24 ชม.)</div>
+          </div>
+          <span class="text-xs font-bold">+ สร้าง</span>
+        </button>
+
+        <form id="room-code-form" class="flex gap-2 pt-1">
+          <input id="room-code-input" type="text" placeholder="กรอกรหัสห้องเพื่อเข้า..." class="w-full rounded-xl border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-xs outline-none focus:border-indigo-500" />
+          <button type="submit" class="shrink-0 rounded-xl bg-zinc-900 dark:bg-zinc-100 px-3.5 py-2 text-xs font-bold text-white dark:text-zinc-900">เข้า</button>
+        </form>
+      </div>
+
+      <div class="border-t border-zinc-200 dark:border-zinc-800 pt-3 flex justify-end">
+        <button id="clear-board-btn" type="button" class="rounded-xl bg-rose-500/10 px-3 py-1.5 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-500/20">
+          🧹 ล้างกระดานห้องนี้
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal VIP -->
+  <div id="vip-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+    <div class="w-full max-w-sm rounded-3xl bg-white dark:bg-zinc-900 p-5 text-zinc-900 dark:text-zinc-100 shadow-2xl space-y-4 text-center">
+      <div class="flex items-center justify-between">
+        <span class="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-700">👑 VIP ROOM PACK</span>
+        <button id="vip-modal-close" type="button" class="text-zinc-400 hover:text-zinc-800 dark:hover:text-white">✕</button>
+      </div>
+      <h3 class="text-lg font-bold">ปลดล็อกห้องถาวรไม่หมดอายุ</h3>
+      <p class="text-xs text-zinc-500 dark:text-zinc-400">จุเพื่อนได้ 100 คน • ไม่หมดอายุใน 24 ชม. • ปลดล็อกห้องที่หมดเวลา</p>
+      <div class="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 space-y-1">
+        <div class="text-xs font-bold text-amber-600 dark:text-amber-400">อัปเกรดห้องปัจจุบันให้เป็นถาวร</div>
+        <div class="text-2xl font-bold">59.00 THB</div>
+      </div>
+      <button id="vip-activate-btn" type="button" class="w-full rounded-2xl bg-emerald-600 py-2.5 text-xs font-bold text-white hover:bg-emerald-700">
+        ปลดล็อกห้อง VIP ถาวรทันที
+      </button>
+    </div>
+  </div>
+
+  <!-- Modal กรอก/แก้ไขข้อความ -->
+  <div id="text-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+    <form id="text-modal-form" class="w-full max-w-sm rounded-3xl bg-white dark:bg-zinc-900 p-5 text-zinc-900 dark:text-zinc-100 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 id="text-modal-title" class="text-base font-bold">แก้ไขข้อความ</h3>
+        <button id="text-modal-close" type="button" class="text-zinc-400 hover:text-zinc-800 dark:hover:text-white">✕</button>
+      </div>
+      <input
+        id="text-modal-input"
+        type="text"
+        maxlength="120"
+        required
+        class="w-full rounded-2xl border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500"
+      />
+      <div class="flex justify-end gap-2">
+        <button id="text-modal-cancel" type="button" class="rounded-xl px-4 py-2 text-xs font-semibold text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800">
+          ยกเลิก
+        </button>
+        <button id="text-modal-confirm" type="submit" class="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700">
+          บันทึก
+        </button>
+      </div>
+    </form>
+  </div>
+</body>
+</html>

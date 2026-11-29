@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "cleanUrls": true,
+  "rewrites": [
+    {
+      "source": "/Manita02.html",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/Manita02",
+      "destination": "/index.html"
+    }
+  ]
+}

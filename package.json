@@ -1,0 +1,13 @@
+{
+  "name": "manita02-chaos-canvas",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-time collaborative infinite whiteboard (Chaos Canvas) ready for Vercel & Supabase",
+  "scripts": {
+    "dev": "npx vercel dev",
+    "start": "npx serve ."
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
