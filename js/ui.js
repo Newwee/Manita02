@@ -215,7 +215,8 @@ App.ui = (function () {
   }
 
   async function activateVip() {
-    await App.backend.upgradeVip();
+    const ok = await App.backend.upgradeVip();
+    if (!ok) return;
     closeModal('vip-modal');
     showToast('👑 อัปเกรดเป็นห้องถาวร VIP เรียบร้อย!');
   }
@@ -245,15 +246,6 @@ App.ui = (function () {
     showToast('แปะข้อความลงบอร์ดแล้ว!');
   }
 
-  async function handleSupabaseConnectForm(e) {
-    e.preventDefault();
-    const url = document.getElementById('sb-url-input').value.trim();
-    const key = document.getElementById('sb-key-input').value.trim();
-    if (!url || !key) return;
-    await App.backend.connectManualSupabase(url, key);
-    showToast(App.state.backendMode === 'supabase' ? '🟢 เชื่อมต่อ Supabase สำเร็จ!' : 'เชื่อมต่อไม่สำเร็จ');
-  }
-
   function init() {
     document.getElementById('room-name-label').textContent = App.state.roomTitle;
     document.getElementById('nickname-btn').textContent = App.state.nickname;
@@ -281,6 +273,5 @@ App.ui = (function () {
     activateVip,
     clearCurrentBoard,
     handleQuickPost,
-    handleSupabaseConnectForm,
   };
 })();

@@ -13,7 +13,7 @@ App.backend = (function () {
   async function init() {
     let cfg = { supabaseUrl: '', supabaseAnonKey: '' };
 
-    // 1. ดึง Config จาก Vercel Serverless API (/api/config)
+    // ดึง Config จากหลังบ้าน (/api/config) เท่านั้น
     if (window.location.protocol !== 'file:') {
       try {
         const res = await fetch('/api/config', { cache: 'no-store' });
@@ -22,16 +22,6 @@ App.backend = (function () {
           if (data.supabaseUrl && data.supabaseAnonKey) {
             cfg = data;
           }
-        }
-      } catch (e) {}
-    }
-
-    // 2. Fallback: อ่าน Config ที่ผู้ใช้ตั้งเองในเบราว์เซอร์ (ถ้ามี)
-    if (!cfg.supabaseUrl || !cfg.supabaseAnonKey) {
-      try {
-        const saved = JSON.parse(localStorage.getItem('chaos_supabase_config') || 'null');
-        if (saved?.supabaseUrl && saved?.supabaseAnonKey) {
-          cfg = saved;
         }
       } catch (e) {}
     }
@@ -422,18 +412,28 @@ App.backend = (function () {
   }
 
   async function upgradeVip() {
-    App.state.isVip = true;
-    App.state.maxUsers = 100;
-    App.state.expiresAt = null;
-    computeLockState();
-    App.presence.updateCountdownDisplay();
-
     if (App.state.backendMode === 'supabase' && sb) {
-      await sb
-        .from('rooms')
-        .update({ is_vip: true, max_users: 100, expires_at: null })
-        .eq('slug', App.state.roomSlug);
+      const res = await fetch('/api/vip', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomSlug: App.state.roomSlug }),
+      });
+      if (!res.ok) {
+        App.ui.showToast('อัปเกรด VIP ไม่สำเร็จ กรุณาลองใหม่');
+        return false;
+      }
+      App.state.isVip = true;
+      App.state.maxUsers = 100;
+      App.state.expiresAt = null;
+      computeLockState();
+      App.presence.updateCountdownDisplay();
     } else {
+      App.state.isVip = true;
+      App.state.maxUsers = 100;
+      App.state.expiresAt = null;
+      computeLockState();
+      App.presence.updateCountdownDisplay();
+
       const meta = {
         slug: App.state.roomSlug,
         title: App.state.roomTitle,
@@ -446,6 +446,7 @@ App.backend = (function () {
     }
 
     App.inspector.logEvent('ROOM_UPGRADED_VIP', { room_slug: App.state.roomSlug });
+    return true;
   }
 
   function sendCursor(worldX, worldY) {
@@ -505,12 +506,6 @@ App.backend = (function () {
     }
   }
 
-  async function connectManualSupabase(url, anonKey) {
-    localStorage.setItem('chaos_supabase_config', JSON.stringify({ supabaseUrl: url, supabaseAnonKey: anonKey }));
-    await init();
-    await joinRoom(App.state.roomSlug, App.state.roomTitle);
-  }
-
   return {
     init,
     joinRoom,
@@ -521,7 +516,6 @@ App.backend = (function () {
     sendCursor,
     sendChaosShake,
     updateNicknamePresence,
-    connectManualSupabase,
     computeLockState,
   };
 })();

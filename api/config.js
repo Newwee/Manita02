@@ -1,6 +1,7 @@
 /**
  * Vercel Serverless Function: /api/config
- * Exposes only public client configuration from Vercel Environment Variables.
+ * Returns public Supabase URL and Publishable Key to the frontend.
+ * Never exposes SUPABASE_SECRET_KEY.
  */
 module.exports = (req, res) => {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
@@ -8,6 +9,9 @@ module.exports = (req, res) => {
 
   res.status(200).json({
     supabaseUrl: process.env.SUPABASE_URL || '',
-    supabaseAnonKey: process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || '',
+    supabaseAnonKey:
+      process.env.SUPABASE_PUBLISHABLE_KEY ||
+      process.env.SUPABASE_ANON_KEY ||
+      'sb_publishable_221zMl3quy2UAXQlCoz1pg_8wzEx-t6',
   });
 };

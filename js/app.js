@@ -40,7 +40,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 5. แผงสถานะหลังบ้าน (System Drawer)
   document.getElementById('sys-close-btn').addEventListener('click', App.inspector.toggleDrawer);
   document.getElementById('clear-logs-btn').addEventListener('click', App.inspector.clearLogs);
-  document.getElementById('sb-connect-form').addEventListener('submit', App.ui.handleSupabaseConnectForm);
   document.querySelectorAll('.sys-tab[data-tab]').forEach((tab) => {
     tab.addEventListener('click', () => App.inspector.switchTab(tab.dataset.tab));
   });
