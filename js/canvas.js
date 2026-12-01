@@ -1,5 +1,5 @@
 /**
- * canvas.js — กระดาน Konva แบบ Real-time (เริ่มว่างเปล่า 100%, ซิงค์ทุกวัตถุ, ซูม/แพน, Export PNG)
+ * canvas.js — กระดาน Konva แบบ Real-time (คลิกขวา, Undo/Redo, Copy/Paste, ซูม/แพน, Export PNG)
  */
 window.App = window.App || {};
 
@@ -41,6 +41,10 @@ App.canvas = (function () {
     bindStageEvents();
   }
 
+  function clone(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+
   function getRelativePos() {
     const transform = stage.getAbsoluteTransform().copy().invert();
     const pos = stage.getPointerPosition();
@@ -52,6 +56,19 @@ App.canvas = (function () {
     return stage.getAbsoluteTransform().point({ x, y });
   }
 
+  function getZoomPercent() {
+    return stage ? Math.round(stage.scaleX() * 100) : 100;
+  }
+
+  function resetViewport() {
+    if (!stage) return;
+    stage.scale({ x: 1, y: 1 });
+    stage.position({ x: 0, y: 0 });
+    layer.batchDraw();
+    App.presence.renderCursors();
+    App.ui.showToast('🔍 รีเซ็ตมุมมองเป็น 100% แล้ว');
+  }
+
   function getDistance(p1, p2) {
     return Math.hypot(p2.x - p1.x, p2.y - p1.y);
   }
@@ -60,12 +77,56 @@ App.canvas = (function () {
     return { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
   }
 
+  function resolveItemNodeFromTarget(target) {
+    if (!target || target === stage) return null;
+    let node = target;
+    while (node && node.getParent && node.getParent() !== layer) {
+      node = node.getParent();
+    }
+    if (!node || node === transformer) {
+      return transformer.nodes()[0] || null;
+    }
+    return node.id() ? node : null;
+  }
+
   function bindStageEvents() {
     stage.on('dragmove', () => {
       App.presence.renderCursors();
     });
 
+    stage.on('contextmenu', (e) => {
+      e.evt.preventDefault();
+      if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+        document.activeElement.blur();
+      }
+      isDrawing = false;
+
+      const worldPos = getRelativePos();
+      const targetNode = resolveItemNodeFromTarget(e.target);
+      const itemId = targetNode ? targetNode.id() : null;
+
+      if (targetNode && !App.state.isLocked && App.state.tool === 'select') {
+        transformer.nodes([targetNode]);
+        App.ui.updateDeleteBtn(true);
+      }
+
+      App.contextMenu?.open({
+        clientX: e.evt.clientX,
+        clientY: e.evt.clientY,
+        worldPos,
+        itemId,
+      });
+    });
+
     stage.on('mousedown touchstart', (e) => {
+      App.contextMenu?.hide();
+      if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+        document.activeElement.blur();
+      }
+
+      // ไม่ให้คลิกขวาเริ่มวาดหรือเปิด modal วางโน้ต
+      if (e.evt.button === 2) return;
+
       if (e.target === stage) {
         transformer.nodes([]);
         App.ui.updateDeleteBtn(false);
@@ -168,10 +229,15 @@ App.canvas = (function () {
         currentLine = null;
 
         if (pts.length > 2 && !App.state.isLocked) {
+          const now = Date.now();
           const item = {
-            id: 'stroke_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+            id: 'stroke_' + now + '_' + Math.random().toString(36).substring(2, 6),
             type: 'stroke',
             author: App.state.nickname,
+            updatedBy: App.state.nickname,
+            createdAt: now,
+            updatedAt: now,
+            lastAction: 'วาดเส้น',
             points: pts.map((v) => Math.round(v * 10) / 10),
             strokeColor: App.state.strokeColor,
             strokeWidth: 4,
@@ -182,6 +248,7 @@ App.canvas = (function () {
             scaleY: 1,
           };
           renderStrokeNode(item);
+          App.history.push({ type: 'add', before: null, after: item, label: 'วาดเส้น' });
           App.backend.saveItem(item, 'COMMIT_STROKE');
         } else {
           layer.batchDraw();
@@ -191,6 +258,7 @@ App.canvas = (function () {
 
     stage.on('wheel', (e) => {
       e.evt.preventDefault();
+      App.contextMenu?.hide();
       const scaleBy = 1.08;
       const oldScale = stage.scaleX();
       const pointer = stage.getPointerPosition();
@@ -224,6 +292,7 @@ App.canvas = (function () {
     });
 
     const rect = new Konva.Rect({
+      name: 'note-bg',
       width: 170,
       height: 155,
       fill: item.bgColor || '#FEF08A',
@@ -247,6 +316,7 @@ App.canvas = (function () {
     });
 
     const authorTag = new Konva.Text({
+      name: 'note-author',
       text: `— ${item.author || 'ผู้มาเยือน'}`,
       x: 14,
       y: 130,
@@ -262,6 +332,7 @@ App.canvas = (function () {
     layer.draw();
 
     group.on('click tap', (e) => {
+      if (e.evt.button === 2) return;
       if (App.state.isLocked || App.state.tool !== 'select') return;
       e.cancelBubble = true;
       transformer.nodes([group]);
@@ -270,37 +341,56 @@ App.canvas = (function () {
 
     group.on('dblclick dbltap', () => {
       if (App.state.isLocked || App.state.tool !== 'select') return;
-      App.ui.openTextModal({
-        title: '✏️ แก้ไขข้อความบนโพสต์อิท',
-        placeholder: 'พิมพ์ข้อความใหม่...',
-        initialValue: bodyText.text(),
-        confirmText: 'บันทึก',
-        onConfirm: (nextText) => {
-          bodyText.text(nextText);
-          layer.draw();
-          const current = App.state.items.find((i) => i.id === item.id);
-          if (current) {
-            const updated = { ...current, text: nextText };
-            App.backend.saveItem(updated, 'UPDATE_NOTE');
-          }
-        },
-      });
+      openEditNoteModal(item.id);
     });
+
+    let beforeSnap = null;
+    const captureStart = () => {
+      const current = App.state.items.find((i) => i.id === item.id);
+      beforeSnap = current ? clone(current) : null;
+    };
 
     const commitTransform = () => {
       const current = App.state.items.find((i) => i.id === item.id);
       if (!current) return;
+      const nextX = Math.round(group.x());
+      const nextY = Math.round(group.y());
+      const nextRot = Math.round(group.rotation() * 10) / 10;
+      const nextSX = Math.round(group.scaleX() * 100) / 100;
+      const nextSY = Math.round(group.scaleY() * 100) / 100;
+
+      if (
+        beforeSnap &&
+        beforeSnap.x === nextX &&
+        beforeSnap.y === nextY &&
+        beforeSnap.rotation === nextRot &&
+        beforeSnap.scaleX === nextSX &&
+        beforeSnap.scaleY === nextSY
+      ) {
+        beforeSnap = null;
+        return;
+      }
+
       const updated = {
         ...current,
-        x: Math.round(group.x()),
-        y: Math.round(group.y()),
-        rotation: Math.round(group.rotation() * 10) / 10,
-        scaleX: Math.round(group.scaleX() * 100) / 100,
-        scaleY: Math.round(group.scaleY() * 100) / 100,
+        x: nextX,
+        y: nextY,
+        rotation: nextRot,
+        scaleX: nextSX,
+        scaleY: nextSY,
+        updatedBy: App.state.nickname,
+        updatedAt: Date.now(),
+        lastAction: 'ย้าย/ปรับขนาดโน้ต',
       };
+      if (beforeSnap) {
+        App.history.push({ type: 'update', before: beforeSnap, after: updated, label: 'ย้าย/ปรับขนาดโน้ต' });
+        beforeSnap = null;
+      }
       App.backend.saveItem(updated, 'COMMIT_MOVE');
     };
 
+    group.on('dragstart', captureStart);
+    group.on('transformstart', captureStart);
     group.on('dragend', commitTransform);
     group.on('transformend', commitTransform);
   }
@@ -330,36 +420,110 @@ App.canvas = (function () {
     layer.draw();
 
     line.on('click tap', (e) => {
+      if (e.evt.button === 2) return;
       if (App.state.isLocked || App.state.tool !== 'select') return;
       e.cancelBubble = true;
       transformer.nodes([line]);
       App.ui.updateDeleteBtn(true);
     });
 
+    let beforeSnap = null;
+    const captureStart = () => {
+      const current = App.state.items.find((i) => i.id === item.id);
+      beforeSnap = current ? clone(current) : null;
+    };
+
     const commitTransform = () => {
       const current = App.state.items.find((i) => i.id === item.id);
       if (!current) return;
+      const nextX = Math.round(line.x());
+      const nextY = Math.round(line.y());
+      const nextRot = Math.round(line.rotation() * 10) / 10;
+      const nextSX = Math.round(line.scaleX() * 100) / 100;
+      const nextSY = Math.round(line.scaleY() * 100) / 100;
+
+      if (
+        beforeSnap &&
+        beforeSnap.x === nextX &&
+        beforeSnap.y === nextY &&
+        beforeSnap.rotation === nextRot &&
+        beforeSnap.scaleX === nextSX &&
+        beforeSnap.scaleY === nextSY
+      ) {
+        beforeSnap = null;
+        return;
+      }
+
       const updated = {
         ...current,
-        x: Math.round(line.x()),
-        y: Math.round(line.y()),
-        rotation: Math.round(line.rotation() * 10) / 10,
-        scaleX: Math.round(line.scaleX() * 100) / 100,
-        scaleY: Math.round(line.scaleY() * 100) / 100,
+        x: nextX,
+        y: nextY,
+        rotation: nextRot,
+        scaleX: nextSX,
+        scaleY: nextSY,
+        updatedBy: App.state.nickname,
+        updatedAt: Date.now(),
+        lastAction: 'ย้าย/ปรับขนาดเส้น',
       };
+      if (beforeSnap) {
+        App.history.push({ type: 'update', before: beforeSnap, after: updated, label: 'ย้าย/ปรับขนาดเส้น' });
+        beforeSnap = null;
+      }
       App.backend.saveItem(updated, 'COMMIT_MOVE_STROKE');
     };
 
+    line.on('dragstart', captureStart);
+    line.on('transformstart', captureStart);
     line.on('dragend', commitTransform);
     line.on('transformend', commitTransform);
   }
 
-  function createStickyNote(text, x, y, bgColor = App.state.noteColor, author = App.state.nickname) {
+  function openEditNoteModal(id) {
+    if (App.state.isLocked) {
+      App.ui.showToast('🔒 ห้องหมดเวลาแล้ว');
+      return;
+    }
+    const current = getItemById(id);
+    const node = layer.findOne('#' + id);
+    if (!current || !node) return;
+    const bodyText = node.findOne('.note-body');
+
+    App.ui.openTextModal({
+      title: '✏️ แก้ไขข้อความบนโพสต์อิท',
+      placeholder: 'พิมพ์ข้อความใหม่...',
+      initialValue: bodyText ? bodyText.text() : current.text,
+      confirmText: 'บันทึก',
+      onConfirm: (nextText) => {
+        const beforeSnap = clone(current);
+        if (bodyText) bodyText.text(nextText);
+        layer.draw();
+        const updated = {
+          ...current,
+          text: nextText,
+          updatedBy: App.state.nickname,
+          updatedAt: Date.now(),
+          lastAction: 'แก้ไขข้อความ',
+        };
+        App.history.push({ type: 'update', before: beforeSnap, after: updated, label: 'แก้ไขข้อความโน้ต' });
+        App.backend.saveItem(updated, 'UPDATE_NOTE');
+      },
+    });
+  }
+
+  function createStickyNote(
+    text,
+    x,
+    y,
+    bgColor = App.state.noteColor,
+    author = App.state.nickname,
+    actionLabel = 'แปะโน้ต'
+  ) {
     if (App.state.isLocked) {
       App.ui.showToast('🔒 ห้องหมดเวลาแล้ว ไม่สามารถเพิ่มโน้ตได้');
       return;
     }
-    const id = 'note_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+    const now = Date.now();
+    const id = 'note_' + now + '_' + Math.random().toString(36).substring(2, 6);
     const posX = x ?? Math.round((window.innerWidth / 2 - 85 + (Math.random() - 0.5) * 140 - stage.x()) / stage.scaleX());
     const posY = y ?? Math.round((window.innerHeight / 2 - 85 + (Math.random() - 0.5) * 140 - stage.y()) / stage.scaleY());
 
@@ -368,6 +532,10 @@ App.canvas = (function () {
       type: 'note',
       text,
       author,
+      updatedBy: author,
+      createdAt: now,
+      updatedAt: now,
+      lastAction: actionLabel,
       bgColor,
       x: posX,
       y: posY,
@@ -377,6 +545,7 @@ App.canvas = (function () {
     };
 
     renderNoteNode(item);
+    App.history.push({ type: 'add', before: null, after: item, label: actionLabel });
     App.backend.saveItem(item, 'ADD_NOTE');
   }
 
@@ -393,6 +562,16 @@ App.canvas = (function () {
       }
     });
     layer.draw();
+  }
+
+  function applyLocalSnapshot(item) {
+    const existing = layer.findOne('#' + item.id);
+    if (!existing) {
+      if (item.type === 'note') renderNoteNode(item);
+      else if (item.type === 'stroke') renderStrokeNode(item);
+      return;
+    }
+    applyRemoteUpsert(item);
   }
 
   function applyRemoteUpsert(item) {
@@ -413,6 +592,14 @@ App.canvas = (function () {
       const textNode = existing.findOne('.note-body');
       if (textNode && textNode.text() !== item.text) {
         textNode.text(item.text);
+      }
+      const bgNode = existing.findOne('.note-bg');
+      if (bgNode && item.bgColor && bgNode.fill() !== item.bgColor) {
+        bgNode.fill(item.bgColor);
+      }
+    } else if (item.type === 'stroke') {
+      if (item.strokeColor && existing.stroke() !== item.strokeColor) {
+        existing.stroke(item.strokeColor);
       }
     }
     layer.batchDraw();
@@ -445,22 +632,209 @@ App.canvas = (function () {
     layer.batchDraw();
   }
 
+  function getItemById(id) {
+    return id ? App.state.items.find((i) => i.id === id) || null : null;
+  }
+
+  function getSelectedItem() {
+    const node = transformer.nodes()[0];
+    return node ? getItemById(node.id()) : null;
+  }
+
+  function changeItemColor(id, colorObj) {
+    if (App.state.isLocked) {
+      App.ui.showToast('🔒 ห้องหมดเวลาแล้ว');
+      return;
+    }
+    const current = getItemById(id);
+    if (!current || !colorObj) return;
+    const beforeSnap = clone(current);
+
+    const updated = {
+      ...current,
+      updatedBy: App.state.nickname,
+      updatedAt: Date.now(),
+      lastAction: `เปลี่ยนสี (${colorObj.label})`,
+    };
+    if (current.type === 'note') {
+      updated.bgColor = colorObj.note;
+    } else if (current.type === 'stroke') {
+      updated.strokeColor = colorObj.stroke;
+    }
+
+    applyRemoteUpsert(updated);
+    App.history.push({ type: 'update', before: beforeSnap, after: updated, label: 'เปลี่ยนสี' });
+    App.backend.saveItem(updated, 'CHANGE_COLOR');
+    App.ui.showToast(`🎨 เปลี่ยนเป็นสี${colorObj.label}แล้ว`);
+  }
+
+  function bringToFront(id) {
+    const node = layer.findOne('#' + id);
+    if (!node) return;
+    node.moveToTop();
+    transformer.moveToTop();
+    layer.draw();
+    App.ui.showToast('⬆️ นำมาไว้ด้านหน้าแล้ว');
+  }
+
+  function sendToBack(id) {
+    const node = layer.findOne('#' + id);
+    if (!node) return;
+    node.moveToBottom();
+    transformer.moveToTop();
+    layer.draw();
+    App.ui.showToast('⬇️ ส่งไปด้านหลังแล้ว');
+  }
+
+  function copyItem(itemId) {
+    const target = itemId ? getItemById(itemId) : getSelectedItem();
+    if (!target) {
+      App.ui.showToast('คลิกเลือกโน้ตหรือเส้นวาดก่อนคัดลอก (Ctrl+C)');
+      return false;
+    }
+    App.state.clipboard = clone(target);
+    App.state.pasteCount = 0;
+    App.ui.showToast('📋 คัดลอกแล้ว (กด Ctrl+V เพื่อวาง)');
+    return true;
+  }
+
+  function deleteById(id, label = 'ลบรายการ', actionCode = 'DELETE_ITEM') {
+    if (App.state.isLocked) return;
+    const target = getItemById(id);
+    if (!target) return;
+    const snap = clone(target);
+    applyRemoteDelete(id);
+    App.history.push({ type: 'delete', before: [snap], after: null, label });
+    App.backend.deleteItem(id, actionCode);
+  }
+
+  function cutItem(itemId) {
+    if (App.state.isLocked) {
+      App.ui.showToast('🔒 ห้องหมดเวลาแล้ว');
+      return false;
+    }
+    const target = itemId ? getItemById(itemId) : getSelectedItem();
+    if (!target) {
+      App.ui.showToast('คลิกเลือกโน้ตหรือเส้นวาดก่อนตัด (Ctrl+X)');
+      return false;
+    }
+    App.state.clipboard = clone(target);
+    App.state.pasteCount = 0;
+    deleteById(target.id, 'ตัดรายการ', 'CUT_ITEM');
+    App.ui.showToast('✂️ ตัดรายการแล้ว (กด Ctrl+V เพื่อวาง)');
+    return true;
+  }
+
+  function getStrokeCenter(item) {
+    const pts = item.points || [];
+    if (!pts.length) return { x: item.x || 0, y: item.y || 0 };
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < pts.length; i += 2) {
+      if (pts[i] < minX) minX = pts[i];
+      if (pts[i] > maxX) maxX = pts[i];
+      if (pts[i + 1] < minY) minY = pts[i + 1];
+      if (pts[i + 1] > maxY) maxY = pts[i + 1];
+    }
+    return {
+      x: (minX + maxX) / 2 + (item.x || 0),
+      y: (minY + maxY) / 2 + (item.y || 0),
+    };
+  }
+
+  function pasteItem(targetWorldPos = null, actionCode = 'PASTE_ITEM', actionLabel = 'วางวัตถุ') {
+    if (App.state.isLocked) {
+      App.ui.showToast('🔒 ห้องหมดเวลาแล้ว');
+      return false;
+    }
+    if (!App.state.clipboard) {
+      App.ui.showToast('ยังไม่มีรายการที่คัดลอก (กด Ctrl+C ที่วัตถุก่อน)');
+      return false;
+    }
+
+    const src = clone(App.state.clipboard);
+    const now = Date.now();
+    const prefix = src.type === 'stroke' ? 'stroke_' : 'note_';
+    const id = prefix + now + '_' + Math.random().toString(36).substring(2, 6);
+
+    let nextX = src.x || 0;
+    let nextY = src.y || 0;
+
+    if (targetWorldPos) {
+      if (src.type === 'note') {
+        nextX = Math.round(targetWorldPos.x - 85);
+        nextY = Math.round(targetWorldPos.y - 75);
+      } else {
+        const center = getStrokeCenter(src);
+        nextX = Math.round((src.x || 0) + (targetWorldPos.x - center.x));
+        nextY = Math.round((src.y || 0) + (targetWorldPos.y - center.y));
+      }
+    } else {
+      App.state.pasteCount = (App.state.pasteCount || 0) + 1;
+      const offset = 28 * App.state.pasteCount;
+      nextX = Math.round((src.x || 0) + offset);
+      nextY = Math.round((src.y || 0) + offset);
+    }
+
+    const item = {
+      ...src,
+      id,
+      author: App.state.nickname,
+      updatedBy: App.state.nickname,
+      createdAt: now,
+      updatedAt: now,
+      lastAction: actionLabel,
+      x: nextX,
+      y: nextY,
+    };
+
+    if (item.type === 'note') renderNoteNode(item);
+    else renderStrokeNode(item);
+
+    const newNode = layer.findOne('#' + id);
+    if (newNode && App.state.tool === 'select') {
+      transformer.nodes([newNode]);
+      App.ui.updateDeleteBtn(true);
+    }
+
+    App.history.push({ type: 'add', before: null, after: item, label: actionLabel });
+    App.backend.saveItem(item, actionCode);
+    App.ui.showToast(actionCode === 'DUPLICATE_ITEM' ? '📑 ทำซ้ำวัตถุแล้ว' : '📋 วางลงกระดานแล้ว');
+    return true;
+  }
+
+  function duplicateItem(itemId) {
+    const target = itemId ? getItemById(itemId) : getSelectedItem();
+    if (!target) {
+      App.ui.showToast('คลิกเลือกโน้ตหรือเส้นวาดก่อนทำซ้ำ');
+      return false;
+    }
+    App.state.clipboard = clone(target);
+    App.state.pasteCount = 0;
+    return pasteItem(null, 'DUPLICATE_ITEM', 'ทำซ้ำวัตถุ');
+  }
+
   function deleteSelected() {
     if (App.state.isLocked) return;
     const nodes = transformer.nodes();
     if (!nodes.length) return;
+    const removedSnaps = [];
     nodes.forEach((node) => {
       const id = node.id();
+      const snap = getItemById(id);
+      if (snap) removedSnaps.push(clone(snap));
       node.destroy();
       App.backend.deleteItem(id);
     });
+    if (removedSnaps.length) {
+      App.history.push({ type: 'delete', before: removedSnaps, after: null, label: 'ลบรายการ' });
+    }
     transformer.nodes([]);
     App.ui.updateDeleteBtn(false);
     layer.draw();
     App.ui.showToast('ลบรายการที่เลือกแล้ว');
   }
 
-  function dropRandomSticker() {
+  function dropRandomSticker(worldPos = null) {
     if (App.state.isLocked) {
       App.ui.showToast('🔒 ห้องหมดเวลาแล้ว');
       return;
@@ -468,7 +842,9 @@ App.canvas = (function () {
     App.ui.bumpAdaptiveTool('sticker');
     const memes = App.CONFIG.MEMES;
     const pick = memes[Math.floor(Math.random() * memes.length)];
-    createStickyNote(pick, undefined, undefined, '#FBCFE8');
+    const x = worldPos ? Math.round(worldPos.x - 85) : undefined;
+    const y = worldPos ? Math.round(worldPos.y - 75) : undefined;
+    createStickyNote(pick, x, y, '#FBCFE8', App.state.nickname, 'สุ่มมีม');
   }
 
   function playChaosEffectOnly() {
@@ -481,7 +857,7 @@ App.canvas = (function () {
     playPopSound();
   }
 
-  function triggerChaosBomb() {
+  function triggerChaosBomb(worldPos = null) {
     if (App.state.isLocked) {
       App.ui.showToast('🔒 ห้องหมดเวลาแล้ว');
       return;
@@ -492,7 +868,9 @@ App.canvas = (function () {
 
     const splats = App.CONFIG.CHAOS_SPLATS;
     const splatText = splats[Math.floor(Math.random() * splats.length)];
-    createStickyNote(splatText, undefined, undefined, '#FECDD3');
+    const x = worldPos ? Math.round(worldPos.x - 85) : undefined;
+    const y = worldPos ? Math.round(worldPos.y - 75) : undefined;
+    createStickyNote(splatText, x, y, '#FECDD3', App.state.nickname, 'ปล่อยไอเทมป่วน');
     App.ui.showToast('💣 ปล่อยไอเทมป่วนใส่ห้องแล้ว!');
   }
 
@@ -545,11 +923,25 @@ App.canvas = (function () {
   return {
     init,
     worldToScreen,
+    getZoomPercent,
+    resetViewport,
     addStickyNote: createStickyNote,
+    openEditNoteModal,
     loadItems,
+    applyLocalSnapshot,
     applyRemoteUpsert,
     applyRemoteDelete,
     refreshToolInteractivity,
+    getItemById,
+    getSelectedItem,
+    changeItemColor,
+    bringToFront,
+    sendToBack,
+    copyItem,
+    cutItem,
+    pasteItem,
+    duplicateItem,
+    deleteById,
     deleteSelected,
     dropRandomSticker,
     triggerChaosBomb,

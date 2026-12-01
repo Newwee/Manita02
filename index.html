@@ -17,7 +17,9 @@
   <script defer src="js/config.js"></script>
   <script defer src="js/state.js"></script>
   <script defer src="js/inspector.js"></script>
+  <script defer src="js/history.js"></script>
   <script defer src="js/backend.js"></script>
+  <script defer src="js/contextmenu.js"></script>
   <script defer src="js/canvas.js"></script>
   <script defer src="js/presence.js"></script>
   <script defer src="js/ui.js"></script>
@@ -27,7 +29,7 @@
 
   <!-- ==================== 1. MAIN CANVAS AREA ==================== -->
   <div id="app-shell" class="relative h-full w-full canvas-grid-light transition-colors duration-200">
-    <div id="konva-container" class="absolute inset-0 touch-none"></div>
+    <div id="konva-container" tabindex="-1" class="absolute inset-0 touch-none outline-none"></div>
 
     <!-- เลเยอร์แสดงเคอร์เซอร์เพื่อนที่ออนไลน์จริง -->
     <div id="cursors-layer" class="pointer-events-none absolute inset-0 overflow-hidden z-10"></div>
@@ -59,6 +61,9 @@
       <div id="top-right-pill" class="pointer-events-auto flex items-center gap-1.5 rounded-2xl border border-zinc-200/80 bg-white/90 p-1.5 shadow-sm backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-900/90">
         <button id="sys-toggle-btn" type="button" class="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-indigo-700 transition">
           <span>⚙️ ดูระบบหลังบ้าน</span>
+        </button>
+        <button id="activity-btn" type="button" class="rounded-xl px-2.5 py-1.5 text-xs font-semibold hover:bg-zinc-200/50 dark:hover:bg-zinc-800 transition" title="ดูว่าใครทำอะไรในห้องนี้">
+          📜 ประวัติ
         </button>
         <button id="bot-toggle-btn" type="button" class="rounded-xl px-2.5 py-1.5 text-xs font-semibold hover:bg-zinc-200/50 dark:hover:bg-zinc-800 transition" title="เปิด/ปิดการแสดงเคอร์เซอร์เพื่อน">
           👥 ออนไลน์ (1)
@@ -97,33 +102,43 @@
     </div>
 
     <!-- ==================== ADAPTIVE BOTTOM DOCK ==================== -->
-    <footer class="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[96vw]">
-      <div id="bottom-dock" class="flex items-center gap-1.5 rounded-2xl border border-zinc-200/90 bg-white/95 p-1.5 shadow-xl backdrop-blur-md overflow-x-auto no-scrollbar dark:border-zinc-800 dark:bg-zinc-900/95">
-        <button data-tool="select" type="button" class="tool-btn flex items-center gap-1.5 rounded-xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 px-3.5 py-2 text-xs font-bold transition-all shrink-0">
+    <footer class="absolute bottom-4 inset-x-0 z-20 pointer-events-none flex justify-center px-3">
+      <div id="bottom-dock" class="pointer-events-auto max-w-full flex items-center gap-1 rounded-2xl border border-zinc-200/90 bg-white/95 p-1.5 shadow-xl backdrop-blur-md overflow-x-auto no-scrollbar dark:border-zinc-800 dark:bg-zinc-900/95">
+        <button data-tool="select" type="button" class="tool-btn flex items-center gap-1 rounded-xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 px-2.5 py-1.5 text-xs font-bold transition-all shrink-0">
           <span>👆</span><span>เลื่อน/จับ</span>
         </button>
-        <button data-tool="draw" type="button" class="tool-btn flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-all shrink-0">
+        <button data-tool="draw" type="button" class="tool-btn flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-all shrink-0">
           <span>✏️</span><span>วาดรูป</span>
         </button>
-        <button data-tool="note" type="button" class="tool-btn flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-all shrink-0">
+        <button data-tool="note" type="button" class="tool-btn flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-all shrink-0">
           <span>📝</span><span>แตะวางโน้ต</span>
         </button>
-        <button data-tool="sticker" type="button" class="tool-btn flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-all shrink-0">
+        <button data-tool="sticker" type="button" class="tool-btn flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-all shrink-0">
           <span>🤣</span><span>สุ่มมีม</span>
         </button>
-        <button data-tool="chaos" type="button" class="tool-btn flex items-center gap-1.5 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 px-3.5 py-2 text-xs font-bold hover:bg-rose-500/20 transition-all shrink-0">
+        <button data-tool="chaos" type="button" class="tool-btn flex items-center gap-1 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 px-2.5 py-1.5 text-xs font-bold hover:bg-rose-500/20 transition-all shrink-0">
           <span>💣</span><span>ป่วน!</span>
         </button>
 
-        <button id="delete-selected-btn" type="button" class="hidden items-center gap-1 rounded-xl bg-red-500/10 text-red-600 dark:text-red-400 px-3 py-2 text-xs font-bold hover:bg-red-500/20 transition-all shrink-0" title="ลบรายการที่เลือก (Del)">
+        <button id="delete-selected-btn" type="button" class="hidden items-center gap-1 rounded-xl bg-red-500/10 text-red-600 dark:text-red-400 px-2.5 py-1.5 text-xs font-bold hover:bg-red-500/20 transition-all shrink-0" title="ลบรายการที่เลือก (Del)">
           <span>🗑️</span><span>ลบ</span>
         </button>
 
-        <div class="h-5 w-[1px] bg-zinc-300/60 dark:bg-zinc-700 mx-1 shrink-0"></div>
+        <div class="h-5 w-[1px] bg-zinc-300/60 dark:bg-zinc-700 mx-0.5 shrink-0"></div>
 
-        <div id="color-picker" class="flex items-center gap-2 px-1 shrink-0"></div>
+        <!-- ปุ่ม Undo / Redo -->
+        <button id="undo-btn" type="button" class="rounded-xl px-2 py-1.5 text-xs font-semibold hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition shrink-0 opacity-40 cursor-not-allowed" title="เลิกทำ (Ctrl+Z)" disabled>
+          ↩️
+        </button>
+        <button id="redo-btn" type="button" class="rounded-xl px-2 py-1.5 text-xs font-semibold hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition shrink-0 opacity-40 cursor-not-allowed" title="ทำซ้ำ (Ctrl+Y)" disabled>
+          ↪️
+        </button>
 
-        <button id="vip-btn" type="button" class="ml-1 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-3 py-2 text-xs font-bold text-white shadow-sm hover:opacity-90 shrink-0">
+        <div class="h-5 w-[1px] bg-zinc-300/60 dark:bg-zinc-700 mx-0.5 shrink-0"></div>
+
+        <div id="color-picker" class="flex items-center gap-1.5 px-1 shrink-0"></div>
+
+        <button id="vip-btn" type="button" class="ml-0.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-2.5 py-1.5 text-xs font-bold text-white shadow-sm hover:opacity-90 shrink-0">
           👑 VIP
         </button>
       </div>
@@ -133,6 +148,9 @@
     <div id="toast" class="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50 rounded-full bg-zinc-900 dark:bg-zinc-100 px-4 py-2 text-xs font-semibold text-white dark:text-zinc-900 opacity-0 shadow-lg transition-opacity duration-200">
       แจ้งเตือน
     </div>
+
+    <!-- Right-Click Context Menu -->
+    <div id="context-menu" class="hidden fixed z-50 w-64 rounded-2xl border border-zinc-200/90 dark:border-zinc-700/80 bg-white/95 dark:bg-zinc-900/95 p-1.5 shadow-2xl backdrop-blur-xl"></div>
   </div>
 
   <!-- ==================== 2. SYSTEM INSPECTOR DRAWER ==================== -->
@@ -264,6 +282,20 @@
       <button id="vip-activate-btn" type="button" class="w-full rounded-2xl bg-emerald-600 py-2.5 text-xs font-bold text-white hover:bg-emerald-700">
         ปลดล็อกห้อง VIP ถาวรทันที
       </button>
+    </div>
+  </div>
+
+  <!-- Modal ดูว่าใครทำอะไรล่าสุด -->
+  <div id="activity-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+    <div class="w-full max-w-md rounded-3xl bg-white dark:bg-zinc-900 p-5 text-zinc-900 dark:text-zinc-100 shadow-2xl space-y-3 flex flex-col max-h-[80vh]">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-bold">📜 ประวัติกิจกรรมในห้อง</h3>
+          <p class="text-[11px] text-zinc-500 dark:text-zinc-400">ดูว่าใครแปะ แก้ไข ย้าย เปลี่ยนสี หรือลบอะไรล่าสุด</p>
+        </div>
+        <button id="activity-modal-close" type="button" class="text-zinc-400 hover:text-zinc-800 dark:hover:text-white">✕</button>
+      </div>
+      <div id="activity-list" class="flex-1 overflow-y-auto space-y-2 pr-1"></div>
     </div>
   </div>
 

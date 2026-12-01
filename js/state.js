@@ -41,6 +41,9 @@ window.App = window.App || {};
     onlineUsers: {},      // { [sessionId]: { nickname, color, x, y, lastSeen } }
     items: [],
     events: [],
+    activityFeed: [],
+    clipboard: null,
+    pasteCount: 0,
     toolUsage: { select: 1, draw: 1, note: 1, sticker: 1, chaos: 1 },
   };
 })();

@@ -112,8 +112,8 @@ App.ui = (function () {
       if (btn.dataset.tool === 'chaos') return;
       const active = btn.dataset.tool === toolName;
       btn.className = active
-        ? 'tool-btn flex items-center gap-1.5 rounded-xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 px-3.5 py-2 text-xs font-bold transition-all shrink-0'
-        : 'tool-btn flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-all shrink-0';
+        ? 'tool-btn flex items-center gap-1 rounded-xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 px-2.5 py-1.5 text-xs font-bold transition-all shrink-0'
+        : 'tool-btn flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-all shrink-0';
     });
 
     const msg =
@@ -151,6 +151,7 @@ App.ui = (function () {
       quickBtn.classList.toggle('opacity-50', App.state.isLocked);
     }
     App.canvas.refreshToolInteractivity();
+    App.history?.updateButtons();
   }
 
   function applyTheme(theme) {
@@ -226,10 +227,19 @@ App.ui = (function () {
       showToast('🔒 ห้องหมดเวลาแล้ว');
       return;
     }
+    const backup = JSON.parse(JSON.stringify(App.state.items || []));
     await App.backend.clearRoom();
     App.canvas.loadItems([]);
+    if (backup.length) {
+      App.history?.push({ type: 'delete', before: backup, after: null, label: 'ล้างกระดาน' });
+    }
     closeModal('room-modal');
     showToast('🧹 ล้างกระดานห้องนี้เรียบร้อย');
+  }
+
+  function openActivityModal() {
+    App.inspector.renderActivityModal();
+    openModal('activity-modal');
   }
 
   function handleQuickPost(e) {
@@ -243,6 +253,7 @@ App.ui = (function () {
     if (!val) return;
     App.canvas.addStickyNote(val);
     input.value = '';
+    input.blur();
     showToast('แปะข้อความลงบอร์ดแล้ว!');
   }
 
@@ -272,6 +283,7 @@ App.ui = (function () {
     copyShareLink,
     activateVip,
     clearCurrentBoard,
+    openActivityModal,
     handleQuickPost,
   };
 })();

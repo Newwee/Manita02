@@ -76,6 +76,8 @@ App.backend = (function () {
     App.state.roomSlug = slug;
     App.state.roomTitle = defaultTitle;
     App.state.items = [];
+    App.state.activityFeed = [];
+    App.history?.clear();
 
     if (App.state.backendMode === 'supabase' && sb) {
       await joinSupabaseRoom(slug, defaultTitle);
@@ -133,6 +135,9 @@ App.backend = (function () {
       id: r.id,
       type: r.type,
       author: r.author,
+      createdAt: r.data?.createdAt || r.created_at,
+      updatedAt: r.data?.updatedAt || r.updated_at,
+      updatedBy: r.data?.updatedBy || r.author,
       ...r.data,
     }));
     App.state.items = items;
@@ -150,16 +155,35 @@ App.backend = (function () {
         (payload) => {
           if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
             const row = payload.new;
-            const item = { id: row.id, type: row.type, author: row.author, ...row.data };
+            const item = {
+              id: row.id,
+              type: row.type,
+              author: row.author,
+              createdAt: row.data?.createdAt || row.created_at,
+              updatedAt: row.data?.updatedAt || row.updated_at,
+              updatedBy: row.data?.updatedBy || row.author,
+              ...row.data,
+            };
             syncStateItem(item);
             App.canvas.applyRemoteUpsert(item);
             App.inspector.refreshDbView();
+            if (row.data?.lastSessionId !== App.state.sessionId) {
+              App.inspector.recordActivity(
+                payload.eventType === 'INSERT' ? 'REMOTE_ADD' : 'REMOTE_UPDATE',
+                item,
+                item.updatedBy || item.author
+              );
+            }
           } else if (payload.eventType === 'DELETE') {
             const id = payload.old?.id;
             if (id) {
+              const removed = App.state.items.find((i) => i.id === id);
               App.state.items = App.state.items.filter((i) => i.id !== id);
               App.canvas.applyRemoteDelete(id);
               App.inspector.refreshDbView();
+              if (removed) {
+                App.inspector.recordActivity('REMOTE_DELETE', removed, 'เพื่อนในห้อง');
+              }
             }
           }
         }
@@ -277,14 +301,20 @@ App.backend = (function () {
           syncStateItem(msg.item);
           App.canvas.applyRemoteUpsert(msg.item);
           App.inspector.refreshDbView();
+          App.inspector.recordActivity('REMOTE_SYNC', msg.item, msg.item.updatedBy || msg.item.author);
         } else if (msg.type === 'item_delete') {
+          const removed = App.state.items.find((i) => i.id === msg.id);
           App.state.items = App.state.items.filter((i) => i.id !== msg.id);
           App.canvas.applyRemoteDelete(msg.id);
           App.inspector.refreshDbView();
+          if (removed) {
+            App.inspector.recordActivity('REMOTE_DELETE', removed, msg.actor || 'แท็บอื่น');
+          }
         } else if (msg.type === 'room_clear') {
           App.state.items = [];
           App.canvas.loadItems([]);
           App.inspector.refreshDbView();
+          App.inspector.recordActivity('CLEAR_ROOM', {}, msg.actor || 'แท็บอื่น');
         } else if (msg.type === 'room_update') {
           App.state.isVip = !!msg.meta.is_vip;
           App.state.maxUsers = msg.meta.max_users;
@@ -358,10 +388,17 @@ App.backend = (function () {
 
   async function saveItem(item, actionLabel = 'SAVE_ITEM') {
     if (App.state.isLocked) return;
-    syncStateItem(item);
+    const enriched = {
+      ...item,
+      createdAt: item.createdAt || Date.now(),
+      updatedAt: item.updatedAt || Date.now(),
+      updatedBy: item.updatedBy || App.state.nickname,
+      lastSessionId: App.state.sessionId,
+    };
+    syncStateItem(enriched);
 
     if (App.state.backendMode === 'supabase' && sb) {
-      const { id, type, author, ...data } = item;
+      const { id, type, author, ...data } = enriched;
       const { error } = await sb.from('canvas_items').upsert({
         id,
         room_slug: App.state.roomSlug,
@@ -377,24 +414,25 @@ App.backend = (function () {
       }
     } else {
       localStorage.setItem(getLocalItemsKey(App.state.roomSlug), JSON.stringify(App.state.items));
-      bc?.postMessage({ type: 'item_upsert', sender: App.state.sessionId, item });
+      bc?.postMessage({ type: 'item_upsert', sender: App.state.sessionId, item: enriched });
     }
 
-    App.inspector.logEvent(actionLabel, item);
+    App.inspector.logEvent(actionLabel, enriched);
   }
 
-  async function deleteItem(id) {
+  async function deleteItem(id, actionLabel = 'DELETE_ITEM') {
     if (App.state.isLocked) return;
+    const removed = App.state.items.find((i) => i.id === id);
     App.state.items = App.state.items.filter((i) => i.id !== id);
 
     if (App.state.backendMode === 'supabase' && sb) {
       await sb.from('canvas_items').delete().eq('id', id);
     } else {
       localStorage.setItem(getLocalItemsKey(App.state.roomSlug), JSON.stringify(App.state.items));
-      bc?.postMessage({ type: 'item_delete', sender: App.state.sessionId, id });
+      bc?.postMessage({ type: 'item_delete', sender: App.state.sessionId, id, actor: App.state.nickname });
     }
 
-    App.inspector.logEvent('DELETE_ITEM', { id });
+    App.inspector.logEvent(actionLabel, removed || { id });
   }
 
   async function clearRoom() {
@@ -405,7 +443,7 @@ App.backend = (function () {
       await sb.from('canvas_items').delete().eq('room_slug', App.state.roomSlug);
     } else {
       localStorage.setItem(getLocalItemsKey(App.state.roomSlug), JSON.stringify([]));
-      bc?.postMessage({ type: 'room_clear', sender: App.state.sessionId });
+      bc?.postMessage({ type: 'room_clear', sender: App.state.sessionId, actor: App.state.nickname });
     }
 
     App.inspector.logEvent('CLEAR_ROOM', { room_slug: App.state.roomSlug });

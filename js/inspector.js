@@ -1,14 +1,49 @@
 /**
- * inspector.js — ระบบตรวจสอบสถานะหลังบ้าน (Live Event Stream, Database State, การเชื่อมต่อ Supabase)
+ * inspector.js — ระบบตรวจสอบสถานะหลังบ้าน และประวัติ "ใครทำอะไร" ในห้อง
  */
 window.App = window.App || {};
 
 App.inspector = (function () {
+  const ACTION_META = {
+    ADD_NOTE:           { icon: '📝', label: 'แปะโน้ต' },
+    REMOTE_ADD:         { icon: '📝', label: 'เพิ่มวัตถุใหม่' },
+    UPDATE_NOTE:        { icon: '✏️', label: 'แก้ไขข้อความโน้ต' },
+    REMOTE_UPDATE:      { icon: '✏️', label: 'อัปเดตวัตถุ' },
+    REMOTE_SYNC:        { icon: '🔄', label: 'อัปเดตกระดาน' },
+    COMMIT_STROKE:      { icon: '🎨', label: 'วาดเส้น' },
+    COMMIT_MOVE:        { icon: '✋', label: 'ย้าย/ปรับขนาดโน้ต' },
+    COMMIT_MOVE_STROKE: { icon: '✋', label: 'ย้าย/ปรับขนาดเส้น' },
+    CHANGE_COLOR:       { icon: '🎨', label: 'เปลี่ยนสี' },
+    PASTE_ITEM:         { icon: '📋', label: 'วางวัตถุ' },
+    DUPLICATE_ITEM:     { icon: '📑', label: 'ทำซ้ำวัตถุ' },
+    CUT_ITEM:           { icon: '✂️', label: 'ตัดวัตถุ' },
+    DELETE_ITEM:        { icon: '🗑️', label: 'ลบวัตถุ' },
+    REMOTE_DELETE:      { icon: '🗑️', label: 'ลบวัตถุ' },
+    UNDO_ADD:           { icon: '↩️', label: 'เลิกทำการเพิ่ม' },
+    UNDO_UPDATE:        { icon: '↩️', label: 'เลิกทำการแก้ไข' },
+    UNDO_DELETE:        { icon: '↩️', label: 'กู้คืนรายการที่ลบ' },
+    REDO_ADD:           { icon: '↪️', label: 'ทำซ้ำการเพิ่ม' },
+    REDO_UPDATE:        { icon: '↪️', label: 'ทำซ้ำการแก้ไข' },
+    REDO_DELETE:        { icon: '↪️', label: 'ทำซ้ำการลบ' },
+    CLEAR_ROOM:         { icon: '🧹', label: 'ล้างกระดานทั้งหมด' },
+    ROOM_UPGRADED_VIP:  { icon: '👑', label: 'อัปเกรดห้องเป็น VIP' },
+    EXPORT_PNG:         { icon: '📸', label: 'บันทึกภาพกระดาน' },
+  };
+
   function escapeHtml(str) {
     return String(str)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
+  }
+
+  function formatTime(ts) {
+    if (!ts) return '';
+    return new Date(ts).toLocaleTimeString('th-TH', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
   }
 
   function updateConnectionBadge() {
@@ -54,6 +89,74 @@ App.inspector = (function () {
     }
   }
 
+  function recordActivity(actionType, detailObj, actorOverride) {
+    const meta = ACTION_META[actionType];
+    if (!meta) return;
+
+    const actor = actorOverride || detailObj?.updatedBy || detailObj?.author || App.state.nickname;
+    const snippet = detailObj?.text
+      ? `"${String(detailObj.text).slice(0, 32)}${String(detailObj.text).length > 32 ? '…' : ''}"`
+      : detailObj?.type === 'stroke'
+        ? 'เส้นวาด'
+        : '';
+
+    const deleteOrUndoActions = new Set([
+      'UNDO_ADD',
+      'REDO_DELETE',
+      'DELETE_ITEM',
+      'CUT_ITEM',
+      'REMOTE_DELETE',
+    ]);
+    const label = deleteOrUndoActions.has(actionType)
+      ? meta.label
+      : detailObj?.lastAction || meta.label;
+
+    App.state.activityFeed.unshift({
+      icon: meta.icon,
+      actor,
+      label,
+      snippet,
+      time: formatTime(Date.now()),
+    });
+    if (App.state.activityFeed.length > 60) {
+      App.state.activityFeed.length = 60;
+    }
+
+    const modal = document.getElementById('activity-modal');
+    if (modal && modal.style.display === 'flex') {
+      renderActivityModal();
+    }
+  }
+
+  function renderActivityModal() {
+    const list = document.getElementById('activity-list');
+    if (!list) return;
+
+    const feed = App.state.activityFeed;
+    if (!feed.length) {
+      list.innerHTML = '<div class="py-8 text-center text-xs text-zinc-400">ยังไม่มีกิจกรรมในห้องนี้ ลองแปะโน้ตหรือวาดรูปดูสิ!</div>';
+      return;
+    }
+
+    list.innerHTML = feed
+      .map(
+        (entry) => `
+      <div class="flex items-start justify-between gap-3 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/70 px-3 py-2.5 text-xs">
+        <div class="flex items-start gap-2.5 min-w-0">
+          <span class="text-base leading-none mt-0.5">${entry.icon}</span>
+          <div class="min-w-0">
+            <div class="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+              ${escapeHtml(entry.actor)} <span class="font-normal text-zinc-500 dark:text-zinc-400">${escapeHtml(entry.label)}</span>
+            </div>
+            ${entry.snippet ? `<div class="text-[11px] text-indigo-600 dark:text-indigo-400 truncate mt-0.5">${escapeHtml(entry.snippet)}</div>` : ''}
+          </div>
+        </div>
+        <span class="shrink-0 text-[10px] font-mono-code text-zinc-400">${escapeHtml(entry.time)}</span>
+      </div>`
+      )
+      .join('');
+  }
+
   function logEvent(actionType, detailObj) {
     const s = App.state;
     const eventRecord = {
@@ -65,6 +168,8 @@ App.inspector = (function () {
       payload: detailObj,
     };
     s.events.unshift(eventRecord);
+
+    recordActivity(actionType, detailObj, s.nickname);
 
     const logList = document.getElementById('event-log-list');
     if (logList) {
@@ -109,6 +214,8 @@ App.inspector = (function () {
 
   return {
     logEvent,
+    recordActivity,
+    renderActivityModal,
     refreshDbView,
     updateConnectionBadge,
     toggleDrawer,

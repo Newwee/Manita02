@@ -11,9 +11,11 @@ Real-time collaborative infinite whiteboard — no login, no password, direct ro
 - `js/backend.js` — Supabase Realtime + Postgres sync (with automatic `localStorage` + `BroadcastChannel` multi-tab fallback)
 - `js/canvas.js` — Konva canvas, sticky notes, freehand drawing, zoom/pan, pinch-to-zoom, PNG export
 - `js/presence.js` — Real-time user cursors, online counter, and 24h room expiration countdown
-- `js/inspector.js` — Live Event Stream & Database State monitor
+- `js/inspector.js` — Live Event Stream, Database State & Room Activity timeline ("ใครทำอะไร")
+- `js/history.js` — Undo / Redo command stack (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`)
+- `js/contextmenu.js` — Right-click context menu (inspect author/last editor, color, copy/paste, layer order, tools)
 - `js/ui.js` — Modals, toolbar, theme switcher
-- `js/app.js` — Entry point & event wiring
+- `js/app.js` — Entry point, event wiring & keyboard shortcuts (`Ctrl+C/X/V/D/Z/Y`, `Del`, `V/P/N`)
 - `api/config.js` — Vercel Serverless Function returning public Supabase URL + Publishable Key
 - `api/vip.js` — Vercel Serverless Function using `SUPABASE_SECRET_KEY` on the server to upgrade rooms to permanent VIP
 - `supabase/schema.sql` — Postgres tables, RLS policies, and Realtime publication setup
