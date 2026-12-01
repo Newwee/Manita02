@@ -25,7 +25,7 @@ begin
   alter table public.canvas_items drop constraint if exists canvas_items_type_check;
   alter table public.canvas_items
     add constraint canvas_items_type_check
-    check (type in ('note', 'stroke', 'eraser_stroke', 'sticker', 'chaos', 'layer_config'));
+    check (type in ('note', 'stroke', 'eraser_stroke', 'sticker', 'chaos', 'layer_config', 'room_meta'));
 end $$;
 
 create index if not exists idx_canvas_items_room_created
@@ -37,10 +37,10 @@ alter table public.canvas_items enable row level security;
 
 -- Grant Data API access to anon & authenticated roles
 grant usage on schema public to anon, authenticated;
-grant select, insert on public.rooms to anon, authenticated;
+grant select, insert, delete on public.rooms to anon, authenticated;
 grant select, insert, update, delete on public.canvas_items to anon, authenticated;
 
--- Rooms policies (passwordless direct-link rooms; VIP upgrades only via backend secret key)
+-- Rooms policies
 drop policy if exists "rooms_select_all" on public.rooms;
 create policy "rooms_select_all"
   on public.rooms for select
@@ -53,7 +53,11 @@ create policy "rooms_insert_all"
   to anon, authenticated
   with check (is_vip = false or slug = 'public-plaza');
 
-drop policy if exists "rooms_update_all" on public.rooms;
+drop policy if exists "rooms_delete_non_public" on public.rooms;
+create policy "rooms_delete_non_public"
+  on public.rooms for delete
+  to anon, authenticated
+  using (slug <> 'public-plaza');
 
 -- Canvas items policies (only allow writes while room is active / VIP)
 drop policy if exists "items_select_all" on public.canvas_items;

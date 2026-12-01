@@ -6,6 +6,9 @@ window.App = window.App || {};
 App.ui = (function () {
   let editingNoteId = null;
   let editingNoteColor = '#fef08a';
+  let selectedDurationId = '24h';
+  let exportPayload = null;
+  let exportObjectUrl = null;
 
   function showToast(iconOrMsg, maybeMsg) {
     const container = document.getElementById('toast-container');
@@ -54,15 +57,20 @@ App.ui = (function () {
     const iconEl = document.getElementById('room-type-icon');
     const dotEl = document.getElementById('room-status-dot');
     const slugEl = document.getElementById('room-slug-pill');
+    const backPublicBtn = document.getElementById('back-public-btn');
 
     if (titleEl) titleEl.textContent = s.roomTitle;
-    if (iconEl) iconEl.textContent = s.isPublicRoom ? '🌐' : '🔗';
+    if (iconEl) iconEl.textContent = s.isPublicRoom ? '🌐' : (s.hasPassword ? '🔒' : '🔗');
     if (dotEl) {
       dotEl.className = s.isPublicRoom
         ? 'w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0'
         : 'w-2.5 h-2.5 rounded-full bg-indigo-500 animate-pulse shrink-0';
     }
     if (slugEl) slugEl.textContent = `?room=${s.roomSlug}`;
+    if (backPublicBtn) {
+      backPublicBtn.classList.toggle('hidden', s.isPublicRoom);
+      backPublicBtn.classList.toggle('flex', !s.isPublicRoom);
+    }
   }
 
   // ==================== NICKNAME MODAL ====================
@@ -156,11 +164,7 @@ App.ui = (function () {
   function updateNoteEditorPinBtn(item) {
     const btn = document.getElementById('note-editor-pin-btn');
     if (!btn) return;
-    if (!App.state.isVip) {
-      btn.textContent = '🔒 อัปเกรด VIP';
-    } else {
-      btn.textContent = item?.locked ? '📌 ปักหมุดอยู่' : 'ปลดหมุดอยู่';
-    }
+    btn.textContent = item?.locked ? '📌 ปักหมุดอยู่' : 'ปลดหมุดอยู่';
   }
 
   function openNoteEditor(itemId) {
@@ -772,7 +776,7 @@ App.ui = (function () {
     if (quickInput) {
       quickInput.disabled = App.state.isLocked;
       quickInput.placeholder = App.state.isLocked
-        ? '🔒 ห้องนี้หมดเวลา 24 ชม. แล้ว (อ่านอย่างเดียว)'
+        ? '🔒 ห้องนี้หมดเวลาแล้ว (อ่านอย่างเดียว)'
         : 'พิมพ์ข้อความแล้วกด Enter เพื่อแปะขึ้นกระดานทันที...';
     }
     if (quickBtn) {
@@ -796,7 +800,128 @@ App.ui = (function () {
   }
 
   // ==================== ROOM SWITCHER MODAL ====================
-  async function switchRoom(slug, title) {
+  function renderRoomDurationOptions() {
+    const wrap = document.getElementById('room-duration-options');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+
+    const customInput = document.getElementById('custom-duration-num');
+    const hasCustom = customInput && Number(customInput.value) > 0;
+
+    (App.CONFIG.ROOM_DURATIONS || []).forEach((opt) => {
+      const active = !hasCustom && selectedDurationId === opt.id;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.durationId = opt.id;
+      btn.className = `px-2.5 py-2 rounded-xl text-xs font-bold border transition text-center ${
+        active
+          ? 'border-indigo-600 bg-indigo-600 text-white shadow-sm'
+          : 'border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700'
+      }`;
+      btn.textContent = opt.label;
+      btn.addEventListener('click', () => {
+        selectedDurationId = opt.id;
+        if (customInput) customInput.value = '';
+        renderRoomDurationOptions();
+      });
+      wrap.appendChild(btn);
+    });
+  }
+
+  function renderRecentRooms() {
+    const section = document.getElementById('recent-rooms-section');
+    const list = document.getElementById('recent-rooms-list');
+    if (!section || !list) return;
+
+    const rooms = App.state.recentRooms || [];
+    if (!rooms.length) {
+      section.classList.add('hidden');
+      list.innerHTML = '';
+      return;
+    }
+
+    section.classList.remove('hidden');
+    list.innerHTML = '';
+
+    rooms.forEach((r) => {
+      const isCurrent = r.slug === App.state.roomSlug;
+      const row = document.createElement('div');
+      row.className = `flex items-center justify-between gap-2 p-2.5 rounded-2xl border transition ${
+        isCurrent
+          ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/35'
+          : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-800/40 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+      }`;
+
+      const infoBtn = document.createElement('button');
+      infoBtn.type = 'button';
+      infoBtn.className = 'flex items-center gap-2.5 min-w-0 flex-1 text-left';
+      infoBtn.addEventListener('click', () => switchRoom(r.slug, r.title));
+
+      const icon = document.createElement('span');
+      icon.className = 'text-base shrink-0';
+      icon.textContent = r.hasPassword ? '🔒' : '🔗';
+
+      const meta = document.createElement('div');
+      meta.className = 'min-w-0 flex-1';
+
+      const title = document.createElement('div');
+      title.className = 'text-xs font-bold text-zinc-900 dark:text-zinc-100 truncate';
+      title.textContent = r.title || `ห้อง #${r.slug}`;
+
+      const sub = document.createElement('div');
+      sub.className = 'text-[10px] font-mono text-zinc-500 dark:text-zinc-400 truncate';
+      sub.textContent = `?room=${r.slug}${r.isOwner ? ' · เจ้าของ' : ''}`;
+
+      meta.append(title, sub);
+      infoBtn.append(icon, meta);
+
+      const right = document.createElement('div');
+      right.className = 'flex items-center gap-1.5 shrink-0';
+
+      if (isCurrent) {
+        const badge = document.createElement('span');
+        badge.className = 'px-2 py-0.5 rounded-lg bg-indigo-600 text-white text-[10px] font-bold';
+        badge.textContent = 'กำลังอยู่';
+        right.appendChild(badge);
+      } else {
+        const enterBtn = document.createElement('button');
+        enterBtn.type = 'button';
+        enterBtn.className = 'px-2.5 py-1 rounded-lg bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 text-[11px] font-bold hover:opacity-90';
+        enterBtn.textContent = 'สลับ';
+        enterBtn.addEventListener('click', () => switchRoom(r.slug, r.title));
+        right.appendChild(enterBtn);
+      }
+
+      if (r.isOwner) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.title = 'ลบห้องนี้ถาวร (เฉพาะเจ้าของห้อง)';
+        delBtn.className = 'p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/15 text-xs';
+        delBtn.textContent = '🗑️';
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          deleteOwnedRoom(r.slug, r.title);
+        });
+        right.appendChild(delBtn);
+      }
+
+      row.append(infoBtn, right);
+      list.appendChild(row);
+    });
+  }
+
+  function openRoomSwitcherModal() {
+    renderRoomDurationOptions();
+    renderRecentRooms();
+    const delCurrentBtn = document.getElementById('delete-current-room-btn');
+    if (delCurrentBtn) {
+      const canDelete = App.state.isRoomOwner && !App.state.isPublicRoom;
+      delCurrentBtn.classList.toggle('hidden', !canDelete);
+    }
+    openModal('room-switcher-modal');
+  }
+
+  async function switchRoom(slug, title, createOptions = null) {
     const cleanSlug = slug.trim();
     if (!cleanSlug) return;
     try {
@@ -806,11 +931,13 @@ App.ui = (function () {
       window.history.replaceState({}, '', nextUrl);
     } catch (e) {}
     closeModal('room-switcher-modal');
-    await App.backend.joinRoom(cleanSlug, title);
-    showToast(
-      App.state.isPublicRoom ? '🌐' : '🔗',
-      `เข้าสู่ "${App.state.roomTitle}" เรียบร้อย!`
-    );
+    await App.backend.joinRoom(cleanSlug, title, createOptions);
+    if (!App.state.isPasswordLocked) {
+      showToast(
+        App.state.isPublicRoom ? '🌐' : (App.state.hasPassword ? '🔒' : '🔗'),
+        `เข้าสู่ "${App.state.roomTitle}" เรียบร้อย!`
+      );
+    }
   }
 
   function randomizeRoomName() {
@@ -823,10 +950,69 @@ App.ui = (function () {
   function createPrivateLinkRoom() {
     const input = document.getElementById('new-room-input');
     const val = input?.value.trim();
+    const customNumEl = document.getElementById('custom-duration-num');
+    const customUnitEl = document.getElementById('custom-duration-unit');
+    const pwdToggle = document.getElementById('room-password-toggle');
+    const pwdInput = document.getElementById('new-room-password');
+
+    let durationMs = App.CONFIG.ROOM_TTL_MS;
+    const customNum = Number(customNumEl?.value);
+    if (customNum > 0) {
+      const unitMs = customUnitEl?.value === 'days' ? 86400000 : 3600000;
+      durationMs = customNum * unitMs;
+    } else {
+      const opt = (App.CONFIG.ROOM_DURATIONS || []).find((d) => d.id === selectedDurationId);
+      durationMs = opt ? opt.ms : App.CONFIG.ROOM_TTL_MS;
+    }
+
+    let password = '';
+    if (pwdToggle?.checked) {
+      password = (pwdInput?.value || '').trim();
+      if (!password) {
+        showToast('🔒', 'กรุณากรอกรหัสผ่านที่ต้องการตั้งก่อนสร้างห้อง');
+        pwdInput?.focus();
+        return;
+      }
+    }
+
     const randomSlug = Math.random().toString(36).substring(2, 8).toUpperCase();
     const roomName = val || `ห้องเพื่อน #${randomSlug}`;
+
     if (input) input.value = '';
-    switchRoom(randomSlug, roomName);
+    if (customNumEl) customNumEl.value = '';
+    if (pwdToggle) pwdToggle.checked = false;
+    if (pwdInput) {
+      pwdInput.value = '';
+      pwdInput.classList.add('hidden');
+    }
+
+    switchRoom(randomSlug, roomName, {
+      isCreate: true,
+      durationMs,
+      password: password || null,
+    });
+  }
+
+  async function deleteOwnedRoom(slug, title) {
+    if (!slug || slug === App.CONFIG.PUBLIC_ROOM_SLUG) return;
+    const ok = window.confirm(`ต้องการลบห้อง "${title || slug}" ถาวรใช่ไหม? ข้อมูลทั้งหมดในห้องนี้จะหายไปทันที`);
+    if (!ok) return;
+
+    await App.backend.deleteRoom(slug);
+    renderRecentRooms();
+    showToast('🗑️', `ลบห้อง "${title || slug}" เรียบร้อยแล้ว`);
+
+    if (slug === App.state.roomSlug) {
+      await switchRoom(App.CONFIG.PUBLIC_ROOM_SLUG, App.CONFIG.PUBLIC_ROOM_TITLE);
+    }
+  }
+
+  async function deleteCurrentRoom() {
+    if (!App.state.isRoomOwner || App.state.isPublicRoom) {
+      showToast('⚠️', 'เฉพาะเจ้าของห้องเท่านั้นที่ลบห้องนี้ได้');
+      return;
+    }
+    await deleteOwnedRoom(App.state.roomSlug, App.state.roomTitle);
   }
 
   function joinRoomByCode(e) {
@@ -851,29 +1037,111 @@ App.ui = (function () {
     }
     App.audio.playPop();
     App.inspector.logEvent('SHARE_LINK', { url: shareUrl });
-    showToast('🔗', 'คัดลอกลิงก์แล้ว! ส่งให้เพื่อนกดเข้าพิมพ์ได้เลย ไม่ต้องใส่รหัส');
+    showToast(
+      '🔗',
+      App.state.hasPassword
+        ? 'คัดลอกลิงก์แล้ว! อย่าลืมส่งรหัสผ่านให้เพื่อนด้วยนะ'
+        : 'คัดลอกลิงก์แล้ว! ส่งให้เพื่อนกดเข้าพิมพ์ได้เลย'
+    );
   }
 
-  // ==================== VIP SHOP MODAL ====================
-  function openShopModal() {
-    const btn = document.getElementById('vip-activate-btn');
-    if (btn) {
-      btn.textContent = App.state.isVip ? '✅ ห้องนี้เป็น VIP ถาวรแล้ว' : 'ปลดล็อกห้อง VIP ถาวรทันที';
-    }
-    openModal('shop-modal');
+  // ==================== ROOM PASSWORD MODAL ====================
+  function openPasswordModal(slug, title) {
+    const titleEl = document.getElementById('room-password-title');
+    const input = document.getElementById('room-password-input');
+    const errEl = document.getElementById('room-password-error');
+    if (titleEl) titleEl.textContent = `ห้อง "${title || slug}" ต้องใส่รหัสผ่าน`;
+    if (input) input.value = '';
+    if (errEl) errEl.classList.add('hidden');
+    openModal('room-password-modal');
+    setTimeout(() => input?.focus(), 40);
   }
 
-  async function activateVip() {
-    if (App.state.isVip) {
-      closeModal('shop-modal');
-      showToast('👑', 'ห้องนี้เป็น VIP ถาวรอยู่แล้ว!');
-      return;
+  async function handlePasswordSubmit(e) {
+    if (e) e.preventDefault();
+    const input = document.getElementById('room-password-input');
+    const errEl = document.getElementById('room-password-error');
+    const val = (input?.value || '').trim();
+    if (!val) return;
+    const ok = await App.backend.verifyRoomPassword(val);
+    if (!ok) {
+      if (errEl) errEl.classList.remove('hidden');
+      if (input) {
+        input.focus();
+        input.select();
+      }
     }
-    const ok = await App.backend.upgradeVip();
-    if (!ok) return;
-    App.audio.playSuccess();
-    closeModal('shop-modal');
-    showToast('👑', 'อัปเกรดห้อง VIP ถาวรสำเร็จ! ตอนนี้ปักหมุดโน้ตห้ามลบได้แล้ว');
+  }
+
+  // ==================== EXPORT PNG MODAL ====================
+  function openExportModal(dataURL, blob, filename) {
+    if (exportObjectUrl) {
+      URL.revokeObjectURL(exportObjectUrl);
+      exportObjectUrl = null;
+    }
+    exportPayload = { dataURL, blob, filename };
+
+    const img = document.getElementById('export-preview-img');
+    if (img) img.src = dataURL;
+
+    const shareBtn = document.getElementById('export-share-btn');
+    if (shareBtn) {
+      let canNativeShare = false;
+      try {
+        if (blob && navigator.canShare && typeof File !== 'undefined') {
+          const testFile = new File([blob], filename, { type: 'image/png' });
+          canNativeShare = navigator.canShare({ files: [testFile] });
+        }
+      } catch (e) {
+        canNativeShare = false;
+      }
+      shareBtn.classList.toggle('hidden', !canNativeShare);
+    }
+
+    openModal('export-modal');
+  }
+
+  function triggerExportDownload() {
+    if (!exportPayload) return;
+    const { dataURL, blob, filename } = exportPayload;
+    let href = dataURL;
+    if (blob) {
+      if (exportObjectUrl) URL.revokeObjectURL(exportObjectUrl);
+      exportObjectUrl = URL.createObjectURL(blob);
+      href = exportObjectUrl;
+    }
+
+    const link = document.createElement('a');
+    link.download = filename;
+    link.href = href;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    showToast('📸', 'กำลังดาวน์โหลดภาพกระดาน (.png) แล้ว!');
+  }
+
+  async function triggerExportShare() {
+    if (!exportPayload?.blob || !navigator.share) return;
+    try {
+      const file = new File([exportPayload.blob], exportPayload.filename, { type: 'image/png' });
+      await navigator.share({
+        files: [file],
+        title: `Chaos Canvas — ${App.state.roomTitle}`,
+      });
+    } catch (e) {
+      if (e?.name !== 'AbortError') {
+        showToast('💡', 'กดค้างที่รูปด้านบนเพื่อบันทึกลงเครื่องได้เลย');
+      }
+    }
+  }
+
+  function closeExportModal() {
+    if (exportObjectUrl) {
+      URL.revokeObjectURL(exportObjectUrl);
+      exportObjectUrl = null;
+    }
+    exportPayload = null;
+    closeModal('export-modal');
   }
 
   function requestClearBoard() {
@@ -971,13 +1239,22 @@ App.ui = (function () {
     updateDeleteBtn,
     applyLockState,
     toggleTheme,
+    openRoomSwitcherModal,
+    renderRoomDurationOptions,
+    renderRecentRooms,
     switchRoom,
     randomizeRoomName,
     createPrivateLinkRoom,
+    deleteOwnedRoom,
+    deleteCurrentRoom,
     joinRoomByCode,
     copyShareLink,
-    openShopModal,
-    activateVip,
+    openPasswordModal,
+    handlePasswordSubmit,
+    openExportModal,
+    triggerExportDownload,
+    triggerExportShare,
+    closeExportModal,
     requestClearBoard,
     clearCurrentBoard,
     handleQuickTrash,

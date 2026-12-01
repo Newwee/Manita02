@@ -15,12 +15,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   await App.backend.joinRoom(App.state.roomSlug, App.state.roomTitle);
 
   // 2. ผูกปุ่มแถบด้านบน (Top Floating Header)
-  document.getElementById('room-btn').addEventListener('click', () => App.ui.openModal('room-switcher-modal'));
+  document.getElementById('room-btn').addEventListener('click', App.ui.openRoomSwitcherModal);
+  document.getElementById('back-public-btn').addEventListener('click', () => {
+    App.ui.switchRoom(App.CONFIG.PUBLIC_ROOM_SLUG, App.CONFIG.PUBLIC_ROOM_TITLE);
+  });
   document.getElementById('nickname-btn').addEventListener('click', App.ui.openNicknameModal);
   document.getElementById('toggle-bots-btn').addEventListener('click', App.presence.toggleCursors);
   document.getElementById('activity-btn').addEventListener('click', App.ui.openActivityModal);
   document.getElementById('sys-toggle-btn').addEventListener('click', App.inspector.toggleDrawer);
-  document.getElementById('vip-btn').addEventListener('click', App.ui.openShopModal);
   document.getElementById('theme-btn').addEventListener('click', App.ui.toggleTheme);
   document.getElementById('share-btn').addEventListener('click', App.ui.copyShareLink);
   document.getElementById('export-btn').addEventListener('click', App.canvas.exportBoard);
@@ -64,8 +66,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     App.ui.switchRoom(App.CONFIG.PUBLIC_ROOM_SLUG, App.CONFIG.PUBLIC_ROOM_TITLE);
   });
   document.getElementById('random-room-name-btn').addEventListener('click', App.ui.randomizeRoomName);
+  document.getElementById('custom-duration-num').addEventListener('input', App.ui.renderRoomDurationOptions);
+  document.getElementById('room-password-toggle').addEventListener('change', (e) => {
+    const pwdInput = document.getElementById('new-room-password');
+    if (!pwdInput) return;
+    pwdInput.classList.toggle('hidden', !e.target.checked);
+    if (e.target.checked) pwdInput.focus();
+  });
   document.getElementById('create-private-btn').addEventListener('click', App.ui.createPrivateLinkRoom);
   document.getElementById('room-code-form').addEventListener('submit', App.ui.joinRoomByCode);
+  document.getElementById('delete-current-room-btn').addEventListener('click', App.ui.deleteCurrentRoom);
   document.getElementById('clear-board-btn').addEventListener('click', App.ui.requestClearBoard);
 
   document.getElementById('confirm-clear-cancel').addEventListener('click', () => App.ui.closeModal('confirm-clear-modal'));
@@ -74,8 +84,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('nickname-form').addEventListener('submit', App.ui.saveGuestNickname);
   document.getElementById('nickname-cancel-btn').addEventListener('click', () => App.ui.closeModal('nickname-modal'));
 
-  document.getElementById('vip-modal-close').addEventListener('click', () => App.ui.closeModal('shop-modal'));
-  document.getElementById('vip-activate-btn').addEventListener('click', App.ui.activateVip);
+  document.getElementById('room-password-form').addEventListener('submit', App.ui.handlePasswordSubmit);
+  document.getElementById('room-password-back-btn').addEventListener('click', () => {
+    App.ui.closeModal('room-password-modal');
+    App.ui.switchRoom(App.CONFIG.PUBLIC_ROOM_SLUG, App.CONFIG.PUBLIC_ROOM_TITLE);
+  });
+
+  document.getElementById('export-modal-close').addEventListener('click', App.ui.closeExportModal);
+  document.getElementById('export-download-btn').addEventListener('click', App.ui.triggerExportDownload);
+  document.getElementById('export-share-btn').addEventListener('click', App.ui.triggerExportShare);
 
   document.getElementById('activity-modal-close').addEventListener('click', () => App.ui.closeModal('activity-modal'));
 
@@ -86,11 +103,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   layersPopover.addEventListener('pointerdown', (e) => e.stopPropagation());
   layersPopover.addEventListener('click', (e) => e.stopPropagation());
 
-  // ปิด Modal เมื่อคลิกพื้นหลังดำ
-  ['note-editor-modal', 'room-switcher-modal', 'nickname-modal', 'shop-modal', 'activity-modal', 'confirm-clear-modal'].forEach((id) => {
+  // ปิด Modal เมื่อคลิกพื้นหลังดำ (ยกเว้น room-password-modal ที่ต้องกรอกรหัสหรือกดกลับห้องกลาง)
+  ['note-editor-modal', 'room-switcher-modal', 'nickname-modal', 'export-modal', 'activity-modal', 'confirm-clear-modal'].forEach((id) => {
     document.getElementById(id).addEventListener('click', (e) => {
       if (e.target.id === id) {
         if (id === 'note-editor-modal') App.ui.closeNoteEditor();
+        else if (id === 'export-modal') App.ui.closeExportModal();
         else App.ui.closeModal(id);
       }
     });
@@ -143,7 +161,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       App.colorWheel.close();
       App.ui.closeLayersPanel();
       App.ui.closeNoteEditor();
-      ['room-switcher-modal', 'nickname-modal', 'shop-modal', 'activity-modal', 'confirm-clear-modal'].forEach((id) => App.ui.closeModal(id));
+      App.ui.closeExportModal();
+      ['room-switcher-modal', 'nickname-modal', 'activity-modal', 'confirm-clear-modal'].forEach((id) => App.ui.closeModal(id));
       if (!isTyping) App.ui.setTool('select');
       return;
     }

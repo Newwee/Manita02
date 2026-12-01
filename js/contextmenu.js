@@ -177,7 +177,7 @@ App.contextMenu = (function () {
       el.appendChild(
         makeBtn({
           icon: item.locked ? '🔓' : '📌',
-          label: item.locked ? 'ปลดหมุดโน้ต' : 'ปักหมุดห้ามลบ (VIP)',
+          label: item.locked ? 'ปลดหมุดโน้ต' : 'ปักหมุดห้ามลบ',
           disabled: locked,
           onClick: () => App.canvas.toggleNotePin(item.id),
         })

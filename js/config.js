@@ -6,7 +6,17 @@ window.App = window.App || {};
 App.CONFIG = {
   PUBLIC_ROOM_SLUG: 'public-plaza',
   PUBLIC_ROOM_TITLE: 'ห้องสาธารณะกลาง',
-  ROOM_TTL_MS: 24 * 60 * 60 * 1000, // 24 ชม.
+  ROOM_TTL_MS: 24 * 60 * 60 * 1000, // ค่าเริ่มต้น 24 ชม.
+
+  // ตัวเลือกอายุห้องตอนสร้างห้องใหม่
+  ROOM_DURATIONS: [
+    { id: '1h',      label: '1 ชม.',   ms: 1 * 60 * 60 * 1000 },
+    { id: '6h',      label: '6 ชม.',   ms: 6 * 60 * 60 * 1000 },
+    { id: '24h',     label: '24 ชม.',  ms: 24 * 60 * 60 * 1000 },
+    { id: '3d',      label: '3 วัน',   ms: 3 * 24 * 60 * 60 * 1000 },
+    { id: '7d',      label: '7 วัน',   ms: 7 * 24 * 60 * 60 * 1000 },
+    { id: 'forever', label: '∞ ตลอดไป', ms: null },
+  ],
 
   // สีปากกาวาดเส้นและขนาดยางลบ
   DRAW_COLORS: ['#ef4444', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#18181b', '#ffffff'],

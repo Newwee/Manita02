@@ -19,7 +19,6 @@ Real-time collaborative infinite whiteboard — no login, no password, direct ro
 - `js/ui.js` — Header, contextual tool subpanel, modals, dock, theme switcher
 - `js/app.js` — Entry point, event wiring & keyboard shortcuts (`Ctrl+C/X/V/D/Z/Y`, `Del`, `V/P/E/N/S/C`)
 - `api/config.js` — Vercel Serverless Function returning public Supabase URL + Publishable Key
-- `api/vip.js` — Vercel Serverless Function using `SUPABASE_SECRET_KEY` on the server to upgrade rooms to permanent VIP
 - `supabase/schema.sql` — Postgres tables, RLS policies, and Realtime publication setup
 
 ## Deploy to Vercel
@@ -29,5 +28,4 @@ Real-time collaborative infinite whiteboard — no login, no password, direct ro
 3. Add these Environment Variables in **Vercel → Project Settings → Environment Variables**:
    - `SUPABASE_URL` (e.g. `https://<project-ref>.supabase.co`)
    - `SUPABASE_PUBLISHABLE_KEY` (`sb_publishable_...`)
-   - `SUPABASE_SECRET_KEY` (`sb_secret_...`)
-4. Deploy — `/api/config` and `/api/vip` connect automatically.
+4. Deploy — `/api/config` connects automatically.

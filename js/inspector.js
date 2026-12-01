@@ -32,7 +32,7 @@ App.inspector = (function () {
     REDO_UPDATE:        { icon: '↪️', label: 'ทำซ้ำการแก้ไข' },
     REDO_DELETE:        { icon: '↪️', label: 'ทำซ้ำการลบ' },
     CLEAR_ROOM:         { icon: '🧹', label: 'ล้างกระดานทั้งหมด' },
-    ROOM_UPGRADED_VIP:  { icon: '👑', label: 'อัปเกรดห้องเป็น VIP' },
+    DELETE_ROOM:        { icon: '🗑️', label: 'ลบห้อง' },
     EXPORT_PNG:         { icon: '📸', label: 'บันทึกภาพกระดาน' },
   };
 
@@ -82,9 +82,9 @@ App.inspector = (function () {
       roomPre.textContent = JSON.stringify({
         slug: s.roomSlug,
         title: s.roomTitle,
-        is_vip: s.isVip,
-        max_users: s.maxUsers,
         expires_at: s.expiresAt,
+        has_password: s.hasPassword,
+        is_owner: s.isRoomOwner,
         is_locked: s.isLocked,
         backend_mode: s.backendMode,
       }, null, 2);

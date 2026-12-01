@@ -65,10 +65,10 @@ App.presence = (function () {
     const text = document.getElementById('countdown-text');
     if (!text) return;
 
-    if (App.state.isVip || !App.state.expiresAt) {
-      text.textContent = 'ถาวร (VIP)';
+    if (!App.state.expiresAt) {
+      text.textContent = '∞ ตลอดไป';
       if (badge) {
-        badge.className = 'hidden md:flex items-center gap-1 text-xs font-mono font-semibold px-2 py-0.5 rounded-lg bg-amber-100/90 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 shrink-0';
+        badge.className = 'hidden sm:flex items-center gap-1 text-xs font-mono font-semibold px-2 py-0.5 rounded-lg bg-emerald-100/80 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 shrink-0';
       }
       return;
     }
@@ -79,18 +79,19 @@ App.presence = (function () {
     if (sec <= 0) {
       text.textContent = 'หมดเวลาแล้ว';
       if (badge) {
-        badge.className = 'hidden md:flex items-center gap-1 text-xs font-mono font-semibold px-2 py-0.5 rounded-lg bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-400 shrink-0';
+        badge.className = 'hidden sm:flex items-center gap-1 text-xs font-mono font-semibold px-2 py-0.5 rounded-lg bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-400 shrink-0';
       }
       App.backend.computeLockState();
       return;
     }
 
-    const h = String(Math.floor(sec / 3600)).padStart(2, '0');
+    const days = Math.floor(sec / 86400);
+    const h = String(Math.floor((sec % 86400) / 3600)).padStart(2, '0');
     const m = String(Math.floor((sec % 3600) / 60)).padStart(2, '0');
     const s = String(sec % 60).padStart(2, '0');
-    text.textContent = `${h}:${m}:${s}`;
+    text.textContent = days > 0 ? `${days} วัน ${h}:${m}` : `${h}:${m}:${s}`;
     if (badge) {
-      badge.className = 'hidden md:flex items-center gap-1 text-xs font-mono font-semibold px-2 py-0.5 rounded-lg bg-amber-100/80 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 shrink-0';
+      badge.className = 'hidden sm:flex items-center gap-1 text-xs font-mono font-semibold px-2 py-0.5 rounded-lg bg-amber-100/80 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 shrink-0';
     }
   }
 

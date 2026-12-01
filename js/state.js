@@ -19,10 +19,25 @@ window.App = window.App || {};
   const hash = sessionId.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
   const cursorColor = App.CONFIG.CURSOR_COLORS[hash % App.CONFIG.CURSOR_COLORS.length];
 
+  let recentRooms = [];
+  try {
+    recentRooms = JSON.parse(localStorage.getItem('chaos_recent_rooms') || '[]');
+    if (!Array.isArray(recentRooms)) recentRooms = [];
+  } catch (e) {
+    recentRooms = [];
+  }
+
   App.state = {
     roomSlug: roomFromUrl || App.CONFIG.PUBLIC_ROOM_SLUG,
     roomTitle: roomFromUrl ? `ห้องเพื่อน #${roomFromUrl}` : App.CONFIG.PUBLIC_ROOM_TITLE,
     isPublicRoom: !roomFromUrl || roomFromUrl === App.CONFIG.PUBLIC_ROOM_SLUG,
+    ownerSessionId: null,
+    isRoomOwner: false,
+    hasPassword: false,
+    passwordHash: null,
+    isPasswordLocked: false,
+    isDeletedRoom: false,
+    recentRooms,
     sessionId,
     nickname: defaultNick,
     cursorColor,
@@ -40,8 +55,7 @@ window.App = window.App || {};
     selectedSticker: App.CONFIG.MEME_STICKERS[0],
     selectedChaos: 'egg', // 'egg' | 'splat' | 'airhorn'
     selectedItemId: null,
-    isVip: !roomFromUrl,
-    maxUsers: !roomFromUrl ? 100 : 15,
+    maxUsers: 100,
     expiresAt: !roomFromUrl ? null : new Date(Date.now() + App.CONFIG.ROOM_TTL_MS).toISOString(),
     isLocked: false,
     showCursors: true,

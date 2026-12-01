@@ -264,7 +264,7 @@ App.canvas = (function () {
 
     if (item.locked) {
       erasedIdsInStroke.add(id);
-      App.ui.showToast('🔒', 'โน้ตนี้ถูกปักหมุด VIP ไว้ ลบไม่ได้');
+      App.ui.showToast('🔒', 'โน้ตนี้ถูกปักหมุดไว้ ลบไม่ได้');
       return;
     }
 
@@ -1551,12 +1551,7 @@ App.canvas = (function () {
   }
 
   function toggleNotePin(id) {
-    if (App.state.isLocked) return;
-    if (!App.state.isVip) {
-      App.ui.openShopModal();
-      App.ui.showToast('👑', 'อัปเกรด VIP เพื่อปลดล็อกการปักหมุดโน้ตห้ามลบ!');
-      return false;
-    }
+    if (App.state.isLocked) return false;
     const current = getItemById(id);
     if (!current || current.type !== 'note') return false;
     const beforeSnap = clone(current);
@@ -1638,7 +1633,7 @@ App.canvas = (function () {
     const target = getItemById(id);
     if (!target) return;
     if (target.locked) {
-      App.ui.showToast('🔒', 'โน้ตนี้ถูกปักหมุด VIP ไว้ ไม่สามารถลบได้');
+      App.ui.showToast('🔒', 'โน้ตนี้ถูกปักหมุดไว้ ไม่สามารถลบได้');
       return;
     }
     const snap = clone(target);
@@ -1658,7 +1653,7 @@ App.canvas = (function () {
       return false;
     }
     if (target.locked) {
-      App.ui.showToast('🔒', 'โน้ตนี้ถูกปักหมุด VIP ไว้ ตัดไม่ได้');
+      App.ui.showToast('🔒', 'โน้ตนี้ถูกปักหมุดไว้ ตัดไม่ได้');
       return false;
     }
     App.state.clipboard = clone(target);
@@ -1779,7 +1774,7 @@ App.canvas = (function () {
       const id = node.id();
       const snap = getItemById(id);
       if (snap?.locked) {
-        App.ui.showToast('🔒', 'โน้ตนี้ถูกปักหมุด VIP ไว้ ไม่สามารถลบได้');
+        App.ui.showToast('🔒', 'โน้ตนี้ถูกปักหมุดไว้ ไม่สามารถลบได้');
         return;
       }
       if (snap) removedSnaps.push(clone(snap));
@@ -1801,7 +1796,7 @@ App.canvas = (function () {
     return createSticker(pick, worldPos?.x, worldPos?.y);
   }
 
-  function exportBoard() {
+  async function exportBoard() {
     const prevSelected = App.state.selectedItemId;
     transformer.nodes([]);
 
@@ -1819,22 +1814,28 @@ App.canvas = (function () {
     bgLayer.moveToBottom();
     stage.draw();
 
-    const dataURL = stage.toDataURL({ pixelRatio: 2 });
+    let dataURL = '';
+    try {
+      dataURL = stage.toDataURL({ pixelRatio: 2, mimeType: 'image/png' });
+    } catch (e) {
+      dataURL = stage.toDataURL({ pixelRatio: 1, mimeType: 'image/png' });
+    }
+
     bgLayer.destroy();
     syncDrawLayers();
     if (prevSelected) setSelectedItem(prevSelected);
     else stage.draw();
 
-    const link = document.createElement('a');
-    link.download = `chaos-canvas-${App.state.roomSlug}.png`;
-    link.href = dataURL;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const filename = `chaos-canvas-${App.state.roomSlug}.png`;
+    let blob = null;
+    try {
+      const res = await fetch(dataURL);
+      blob = await res.blob();
+    } catch (e) {}
 
     App.audio.playSuccess();
-    App.inspector.logEvent('EXPORT_PNG', { resolution: '2x', watermark: !App.state.isVip });
-    App.ui.showToast('📸', `บันทึกภาพ chaos-canvas-${App.state.roomSlug}.png แล้ว!`);
+    App.inspector.logEvent('EXPORT_PNG', { resolution: '2x' });
+    App.ui.openExportModal(dataURL, blob, filename);
   }
 
   return {

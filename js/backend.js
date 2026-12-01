@@ -10,11 +10,52 @@ App.backend = (function () {
   let lastCursorSent = 0;
   let heartbeatTimer = null;
   let supportsExtendedTypes = true;
+  let pendingLockedItems = [];
+
+  async function hashPassword(raw) {
+    const str = String(raw || '');
+    if (!str) return null;
+    try {
+      if (window.crypto?.subtle) {
+        const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('chaos_v1:' + str));
+        return Array.from(new Uint8Array(buf))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
+      }
+    } catch (e) {}
+    // Fallback hash สำหรับกรณีเปิดบน http:// ที่ไม่มี crypto.subtle
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return 'f_' + (h >>> 0).toString(16);
+  }
+
+  function rememberRoom(entry) {
+    if (!entry || !entry.slug || entry.slug === App.CONFIG.PUBLIC_ROOM_SLUG) return;
+    const list = (App.state.recentRooms || []).filter((r) => r.slug !== entry.slug);
+    list.unshift({
+      slug: entry.slug,
+      title: entry.title || `ห้องเพื่อน #${entry.slug}`,
+      isOwner: !!entry.isOwner,
+      hasPassword: !!entry.hasPassword,
+      expiresAt: entry.expiresAt || null,
+      visitedAt: Date.now(),
+    });
+    if (list.length > 20) list.length = 20;
+    App.state.recentRooms = list;
+    localStorage.setItem('chaos_recent_rooms', JSON.stringify(list));
+  }
+
+  function forgetRoom(slug) {
+    App.state.recentRooms = (App.state.recentRooms || []).filter((r) => r.slug !== slug);
+    localStorage.setItem('chaos_recent_rooms', JSON.stringify(App.state.recentRooms));
+  }
 
   async function init() {
     let cfg = { supabaseUrl: '', supabaseAnonKey: '' };
 
-    // ดึง Config จากหลังบ้าน (/api/config) เท่านั้น
     if (window.location.protocol !== 'file:') {
       try {
         const res = await fetch('/api/config', { cache: 'no-store' });
@@ -63,20 +104,40 @@ App.backend = (function () {
 
   function computeLockState() {
     const s = App.state;
-    if (s.isVip || !s.expiresAt) {
-      s.isLocked = false;
-    } else {
-      s.isLocked = new Date(s.expiresAt).getTime() <= Date.now();
-    }
+    const expired = s.expiresAt ? new Date(s.expiresAt).getTime() <= Date.now() : false;
+    s.isLocked = !!s.isPasswordLocked || expired;
     App.ui.applyLockState();
   }
 
-  async function joinRoom(slug, defaultTitle) {
+  function applyRoomMeta(meta, slug) {
+    const s = App.state;
+    s.ownerSessionId = meta?.ownerSessionId || null;
+    s.isRoomOwner = !s.isPublicRoom && !!s.ownerSessionId && s.ownerSessionId === s.sessionId;
+    s.hasPassword = !!meta?.hasPassword;
+    s.passwordHash = meta?.passwordHash || null;
+    s.isDeletedRoom = !!meta?.deleted;
+
+    if (s.hasPassword && s.passwordHash) {
+      const unlockedHash = sessionStorage.getItem(`chaos_unlocked_${slug}`);
+      s.isPasswordLocked = !(s.isRoomOwner || unlockedHash === s.passwordHash);
+    } else {
+      s.isPasswordLocked = false;
+    }
+  }
+
+  async function joinRoom(slug, defaultTitle, createOptions = null) {
     cleanupSubscriptions();
+    pendingLockedItems = [];
 
     App.state.roomSlug = slug;
     App.state.roomTitle = defaultTitle;
     App.state.isPublicRoom = slug === App.CONFIG.PUBLIC_ROOM_SLUG;
+    App.state.ownerSessionId = null;
+    App.state.isRoomOwner = false;
+    App.state.hasPassword = false;
+    App.state.passwordHash = null;
+    App.state.isPasswordLocked = false;
+    App.state.isDeletedRoom = false;
     App.state.items = [];
     App.state.drawLayers = App.CONFIG.DEFAULT_DRAW_LAYERS.map((l) => ({ ...l }));
     App.state.activeDrawLayerId = 'layer_1';
@@ -84,51 +145,118 @@ App.backend = (function () {
     App.history?.clear();
 
     if (App.state.backendMode === 'supabase' && sb) {
-      await joinSupabaseRoom(slug, defaultTitle);
+      await joinSupabaseRoom(slug, defaultTitle, createOptions);
     } else {
-      joinLocalRoom(slug, defaultTitle);
+      await joinLocalRoom(slug, defaultTitle, createOptions);
+    }
+
+    if (App.state.isDeletedRoom && slug !== App.CONFIG.PUBLIC_ROOM_SLUG) {
+      forgetRoom(slug);
+      App.ui.showToast('🗑️', 'ห้องนี้ถูกเจ้าของลบไปแล้ว กำลังพากลับห้องสาธารณะกลาง');
+      await App.ui.switchRoom(App.CONFIG.PUBLIC_ROOM_SLUG, App.CONFIG.PUBLIC_ROOM_TITLE);
+      return;
+    }
+
+    if (!App.state.isPublicRoom) {
+      rememberRoom({
+        slug: App.state.roomSlug,
+        title: App.state.roomTitle,
+        isOwner: App.state.isRoomOwner,
+        hasPassword: App.state.hasPassword,
+        expiresAt: App.state.expiresAt,
+      });
     }
 
     App.ui.updateRoomHeader();
     computeLockState();
     App.presence.updateCountdownDisplay();
+
+    if (App.state.isPasswordLocked) {
+      App.ui.openPasswordModal(App.state.roomSlug, App.state.roomTitle);
+    } else {
+      App.ui.closeModal('room-password-modal');
+    }
+
     App.inspector.logEvent('JOIN_ROOM', {
       room_slug: slug,
       mode: App.state.backendMode,
       items_loaded: App.state.items.length,
+      has_password: App.state.hasPassword,
     });
   }
 
+  async function verifyRoomPassword(rawPassword) {
+    const hash = await hashPassword(rawPassword);
+    if (!hash || hash !== App.state.passwordHash) {
+      return false;
+    }
+    sessionStorage.setItem(`chaos_unlocked_${App.state.roomSlug}`, hash);
+    App.state.isPasswordLocked = false;
+    App.state.items = pendingLockedItems.slice();
+    pendingLockedItems = [];
+    App.canvas.loadItems(App.state.items);
+    computeLockState();
+    App.ui.closeModal('room-password-modal');
+    App.ui.showToast('🔓', 'ปลดล็อกเข้าห้องสำเร็จ!');
+    return true;
+  }
+
   // ==================== SUPABASE MODE ====================
-  async function joinSupabaseRoom(slug, defaultTitle) {
-    // โหลดหรือสร้างห้องใน Postgres
+  async function joinSupabaseRoom(slug, defaultTitle, createOptions) {
+    const isPublic = slug === App.CONFIG.PUBLIC_ROOM_SLUG;
     let { data: room, error } = await sb
       .from('rooms')
       .select('*')
       .eq('slug', slug)
       .maybeSingle();
 
+    let createdMeta = null;
+
     if (!room && !error) {
-      const isPublic = slug === App.CONFIG.PUBLIC_ROOM_SLUG;
+      let expiresAt = null;
+      if (!isPublic) {
+        if (createOptions && 'durationMs' in createOptions) {
+          expiresAt = createOptions.durationMs
+            ? new Date(Date.now() + createOptions.durationMs).toISOString()
+            : null;
+        } else {
+          expiresAt = new Date(Date.now() + App.CONFIG.ROOM_TTL_MS).toISOString();
+        }
+      }
+
       const newRoom = {
         slug,
         title: defaultTitle,
         is_vip: isPublic,
-        max_users: isPublic ? 100 : 15,
-        expires_at: isPublic ? null : new Date(Date.now() + App.CONFIG.ROOM_TTL_MS).toISOString(),
+        max_users: 100,
+        expires_at: expiresAt,
       };
       const inserted = await sb.from('rooms').insert(newRoom).select().single();
       room = inserted.data || newRoom;
+
+      if (!isPublic && createOptions?.isCreate) {
+        const pwdHash = createOptions.password ? await hashPassword(createOptions.password) : null;
+        createdMeta = {
+          id: `meta_${slug}`,
+          type: 'room_meta',
+          author: App.state.nickname,
+          ownerSessionId: App.state.sessionId,
+          hasPassword: !!pwdHash,
+          passwordHash: pwdHash,
+          deleted: false,
+        };
+        if (pwdHash) {
+          sessionStorage.setItem(`chaos_unlocked_${slug}`, pwdHash);
+        }
+      }
     }
 
     if (room) {
       App.state.roomTitle = room.title;
-      App.state.isVip = !!room.is_vip;
-      App.state.maxUsers = room.max_users || 15;
+      App.state.maxUsers = room.max_users || 100;
       App.state.expiresAt = room.expires_at;
     }
 
-    // โหลดวัตถุบนกระดานจาก Postgres (ไม่มี seed ปลอม — ถ้าว่างคือว่างจริง)
     const { data: rows } = await sb
       .from('canvas_items')
       .select('*')
@@ -145,6 +273,13 @@ App.backend = (function () {
       updatedBy: r.data?.updatedBy || r.author,
     }));
 
+    const roomMeta = createdMeta || allRows.find((i) => i.type === 'room_meta');
+    applyRoomMeta(roomMeta, slug);
+
+    if (createdMeta) {
+      await saveItem(createdMeta, 'ROOM_META_INIT', true);
+    }
+
     const layerCfg = allRows.find((i) => i.type === 'layer_config' && Array.isArray(i.layers) && i.layers.length);
     if (layerCfg) {
       App.state.drawLayers = layerCfg.layers;
@@ -153,12 +288,17 @@ App.backend = (function () {
       }
     }
 
-    const items = allRows.filter((i) => i.type !== 'layer_config');
-    App.state.items = items;
-    App.canvas.loadItems(items);
+    const items = allRows.filter((i) => i.type !== 'layer_config' && i.type !== 'room_meta');
+    if (App.state.isPasswordLocked) {
+      pendingLockedItems = items;
+      App.state.items = [];
+      App.canvas.loadItems([]);
+    } else {
+      App.state.items = items;
+      App.canvas.loadItems(items);
+    }
     App.ui.renderSubpanel();
 
-    // Subscribe Realtime (DB Changes + Broadcast Cursor + Presence)
     activeChannel = sb.channel(`chaos-room:${slug}`, {
       config: { presence: { key: App.state.sessionId } },
     });
@@ -179,6 +319,16 @@ App.backend = (function () {
               updatedAt: row.data?.updatedAt || row.updated_at,
               updatedBy: row.data?.updatedBy || row.author,
             };
+
+            if (item.type === 'room_meta') {
+              if (item.deleted && slug !== App.CONFIG.PUBLIC_ROOM_SLUG) {
+                forgetRoom(slug);
+                App.ui.showToast('🗑️', 'เจ้าของห้องได้ลบห้องนี้แล้ว');
+                App.ui.switchRoom(App.CONFIG.PUBLIC_ROOM_SLUG, App.CONFIG.PUBLIC_ROOM_TITLE);
+              }
+              return;
+            }
+
             if (item.type === 'layer_config' && Array.isArray(item.layers) && item.layers.length) {
               App.state.drawLayers = item.layers;
               if (!App.state.drawLayers.some((l) => l.id === App.state.activeDrawLayerId)) {
@@ -189,6 +339,14 @@ App.backend = (function () {
               App.ui.renderSubpanel();
               return;
             }
+
+            if (App.state.isPasswordLocked) {
+              const idx = pendingLockedItems.findIndex((i) => i.id === item.id);
+              if (idx >= 0) pendingLockedItems[idx] = item;
+              else pendingLockedItems.push(item);
+              return;
+            }
+
             syncStateItem(item);
             App.canvas.applyRemoteUpsert(item);
             App.inspector.refreshDbView();
@@ -202,6 +360,10 @@ App.backend = (function () {
           } else if (payload.eventType === 'DELETE') {
             const id = payload.old?.id;
             if (id) {
+              if (App.state.isPasswordLocked) {
+                pendingLockedItems = pendingLockedItems.filter((i) => i.id !== id);
+                return;
+              }
               const removed = App.state.items.find((i) => i.id === id);
               App.state.items = App.state.items.filter((i) => i.id !== id);
               App.canvas.applyRemoteDelete(id);
@@ -211,19 +373,6 @@ App.backend = (function () {
               }
             }
           }
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `slug=eq.${slug}` },
-        (payload) => {
-          const r = payload.new;
-          App.state.isVip = !!r.is_vip;
-          App.state.maxUsers = r.max_users || 15;
-          App.state.expiresAt = r.expires_at;
-          computeLockState();
-          App.presence.updateCountdownDisplay();
-          App.inspector.refreshDbView();
         }
       )
       .on('broadcast', { event: 'cursor' }, ({ payload }) => {
@@ -241,6 +390,12 @@ App.backend = (function () {
       .on('broadcast', { event: 'chaos_shake' }, ({ payload }) => {
         if (!payload || payload.sessionId === App.state.sessionId) return;
         App.canvas.playAirhornEffect(payload.x, payload.y);
+      })
+      .on('broadcast', { event: 'room_deleted' }, ({ payload }) => {
+        if (!payload || payload.sessionId === App.state.sessionId) return;
+        forgetRoom(slug);
+        App.ui.showToast('🗑️', 'เจ้าของห้องได้ลบห้องนี้แล้ว');
+        App.ui.switchRoom(App.CONFIG.PUBLIC_ROOM_SLUG, App.CONFIG.PUBLIC_ROOM_TITLE);
       })
       .on('presence', { event: 'sync' }, () => {
         const state = activeChannel.presenceState();
@@ -275,28 +430,46 @@ App.backend = (function () {
   function getLocalMetaKey(slug) { return `chaos_room_meta_${slug}`; }
   function getLocalItemsKey(slug) { return `chaos_room_items_${slug}`; }
 
-  function joinLocalRoom(slug, defaultTitle) {
+  async function joinLocalRoom(slug, defaultTitle, createOptions) {
+    const isPublic = slug === App.CONFIG.PUBLIC_ROOM_SLUG;
     let meta = null;
     try {
       meta = JSON.parse(localStorage.getItem(getLocalMetaKey(slug)) || 'null');
     } catch (e) {}
 
-    if (!meta) {
-      const isPublic = slug === App.CONFIG.PUBLIC_ROOM_SLUG;
+    if (!meta || createOptions?.isCreate) {
+      let expiresAt = null;
+      if (!isPublic) {
+        if (createOptions && 'durationMs' in createOptions) {
+          expiresAt = createOptions.durationMs
+            ? new Date(Date.now() + createOptions.durationMs).toISOString()
+            : null;
+        } else {
+          expiresAt = new Date(Date.now() + App.CONFIG.ROOM_TTL_MS).toISOString();
+        }
+      }
+      const pwdHash = createOptions?.password ? await hashPassword(createOptions.password) : null;
+      if (pwdHash) {
+        sessionStorage.setItem(`chaos_unlocked_${slug}`, pwdHash);
+      }
+
       meta = {
         slug,
         title: defaultTitle,
-        is_vip: isPublic,
-        max_users: isPublic ? 100 : 15,
-        expires_at: isPublic ? null : new Date(Date.now() + App.CONFIG.ROOM_TTL_MS).toISOString(),
+        max_users: 100,
+        expires_at: expiresAt,
+        ownerSessionId: isPublic ? null : App.state.sessionId,
+        hasPassword: !!pwdHash,
+        passwordHash: pwdHash,
+        deleted: false,
       };
       localStorage.setItem(getLocalMetaKey(slug), JSON.stringify(meta));
     }
 
     App.state.roomTitle = meta.title;
-    App.state.isVip = !!meta.is_vip;
-    App.state.maxUsers = meta.max_users || 15;
+    App.state.maxUsers = meta.max_users || 100;
     App.state.expiresAt = meta.expires_at;
+    applyRoomMeta(meta, slug);
 
     let rawItems = [];
     try {
@@ -313,12 +486,17 @@ App.backend = (function () {
       }
     } catch (e) {}
 
-    const items = rawItems.filter((i) => i.type !== 'layer_config');
-    App.state.items = items;
-    App.canvas.loadItems(items);
+    const items = rawItems.filter((i) => i.type !== 'layer_config' && i.type !== 'room_meta');
+    if (App.state.isPasswordLocked) {
+      pendingLockedItems = items;
+      App.state.items = [];
+      App.canvas.loadItems([]);
+    } else {
+      App.state.items = items;
+      App.canvas.loadItems(items);
+    }
     App.ui.renderSubpanel();
 
-    // Presence สำหรับแท็บปัจจุบัน
     App.state.onlineUsers[App.state.sessionId] = {
       nickname: App.state.nickname,
       color: App.state.cursorColor,
@@ -332,6 +510,14 @@ App.backend = (function () {
       bc.onmessage = (ev) => {
         const msg = ev.data;
         if (!msg || msg.sender === App.state.sessionId) return;
+
+        if (msg.type === 'room_deleted') {
+          forgetRoom(slug);
+          App.ui.showToast('🗑️', 'เจ้าของห้องได้ลบห้องนี้แล้ว');
+          App.ui.switchRoom(App.CONFIG.PUBLIC_ROOM_SLUG, App.CONFIG.PUBLIC_ROOM_TITLE);
+          return;
+        }
+        if (App.state.isPasswordLocked) return;
 
         if (msg.type === 'item_upsert') {
           syncStateItem(msg.item);
@@ -361,13 +547,6 @@ App.backend = (function () {
           App.canvas.loadItems([]);
           App.inspector.refreshDbView();
           App.inspector.recordActivity('CLEAR_ROOM', {}, msg.actor || 'แท็บอื่น');
-        } else if (msg.type === 'room_update') {
-          App.state.isVip = !!msg.meta.is_vip;
-          App.state.maxUsers = msg.meta.max_users;
-          App.state.expiresAt = msg.meta.expires_at;
-          computeLockState();
-          App.presence.updateCountdownDisplay();
-          App.inspector.refreshDbView();
         } else if (msg.type === 'cursor') {
           App.state.onlineUsers[msg.sender] = {
             nickname: msg.nickname,
@@ -402,7 +581,6 @@ App.backend = (function () {
           nickname: App.state.nickname,
           color: App.state.cursorColor,
         });
-        // ลบผู้ใช้ที่ขาดการติดต่อเกิน 6 วินาที
         const now = Date.now();
         let changed = false;
         Object.keys(App.state.onlineUsers).forEach((sid) => {
@@ -434,10 +612,9 @@ App.backend = (function () {
           author: App.state.nickname,
           layers,
         },
-        'UPDATE_LAYERS'
+        'UPDATE_LAYERS',
+        true
       );
-      // เอา layer_config ออกจาก App.state.items เพื่อไม่ให้นับปนกับวัตถุบนบอร์ด
-      App.state.items = App.state.items.filter((i) => i.type !== 'layer_config');
       App.inspector.refreshDbView();
     } else {
       localStorage.setItem(`chaos_room_layers_${App.state.roomSlug}`, JSON.stringify(layers));
@@ -447,7 +624,7 @@ App.backend = (function () {
   }
 
   function syncStateItem(item) {
-    if (item.type === 'layer_config') return;
+    if (item.type === 'layer_config' || item.type === 'room_meta') return;
     const idx = App.state.items.findIndex((i) => i.id === item.id);
     if (idx >= 0) {
       App.state.items[idx] = item;
@@ -461,8 +638,8 @@ App.backend = (function () {
     return type === 'stroke' || type === 'eraser_stroke' ? 'stroke' : 'note';
   }
 
-  async function saveItem(item, actionLabel = 'SAVE_ITEM') {
-    if (App.state.isLocked) return;
+  async function saveItem(item, actionLabel = 'SAVE_ITEM', bypassLock = false) {
+    if (App.state.isLocked && !bypassLock) return;
     const enriched = {
       ...item,
       actualType: item.type,
@@ -486,7 +663,6 @@ App.backend = (function () {
 
       let { error } = await sb.from('canvas_items').upsert(payload);
 
-      // Fallback อัตโนมัติหากตารางใน Supabase ยังใช้ CHECK constraint เดิม ('note' | 'stroke')
       if (error && (error.code === '23514' || /type_check/i.test(error.message || ''))) {
         supportsExtendedTypes = false;
         payload = { ...payload, type: toCompatibleDbType(type) };
@@ -506,7 +682,9 @@ App.backend = (function () {
       bc?.postMessage({ type: 'item_upsert', sender: App.state.sessionId, item: enriched });
     }
 
-    App.inspector.logEvent(actionLabel, enriched);
+    if (item.type !== 'room_meta') {
+      App.inspector.logEvent(actionLabel, enriched);
+    }
   }
 
   async function deleteItem(id, actionLabel = 'DELETE_ITEM') {
@@ -533,7 +711,8 @@ App.backend = (function () {
         .from('canvas_items')
         .delete()
         .eq('room_slug', App.state.roomSlug)
-        .neq('id', `layers_${App.state.roomSlug}`);
+        .neq('id', `layers_${App.state.roomSlug}`)
+        .neq('id', `meta_${App.state.roomSlug}`);
     } else {
       localStorage.setItem(getLocalItemsKey(App.state.roomSlug), JSON.stringify([]));
       bc?.postMessage({ type: 'room_clear', sender: App.state.sessionId, actor: App.state.nickname });
@@ -542,41 +721,45 @@ App.backend = (function () {
     App.inspector.logEvent('CLEAR_ROOM', { room_slug: App.state.roomSlug });
   }
 
-  async function upgradeVip() {
-    if (App.state.backendMode === 'supabase' && sb) {
-      const res = await fetch('/api/vip', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roomSlug: App.state.roomSlug }),
-      });
-      if (!res.ok) {
-        App.ui.showToast('อัปเกรด VIP ไม่สำเร็จ กรุณาลองใหม่');
-        return false;
-      }
-      App.state.isVip = true;
-      App.state.maxUsers = 100;
-      App.state.expiresAt = null;
-      computeLockState();
-      App.presence.updateCountdownDisplay();
-    } else {
-      App.state.isVip = true;
-      App.state.maxUsers = 100;
-      App.state.expiresAt = null;
-      computeLockState();
-      App.presence.updateCountdownDisplay();
+  async function deleteRoom(slug) {
+    if (!slug || slug === App.CONFIG.PUBLIC_ROOM_SLUG) return false;
 
-      const meta = {
-        slug: App.state.roomSlug,
-        title: App.state.roomTitle,
-        is_vip: true,
-        max_users: 100,
-        expires_at: null,
+    if (App.state.backendMode === 'supabase' && sb) {
+      await sb.from('canvas_items').delete().eq('room_slug', slug);
+      // เขียน tombstone เผื่อตาราง rooms ยังไม่มีสิทธิ์ DELETE จาก schema เดิม
+      const tombstone = {
+        id: `meta_${slug}`,
+        room_slug: slug,
+        type: toCompatibleDbType('room_meta'),
+        author: App.state.nickname,
+        data: { actualType: 'room_meta', deleted: true, ownerSessionId: App.state.sessionId },
+        updated_at: new Date().toISOString(),
       };
-      localStorage.setItem(getLocalMetaKey(App.state.roomSlug), JSON.stringify(meta));
-      bc?.postMessage({ type: 'room_update', sender: App.state.sessionId, meta });
+      let { error } = await sb.from('canvas_items').upsert(tombstone);
+      if (error && (error.code === '23514' || /type_check/i.test(error.message || ''))) {
+        supportsExtendedTypes = false;
+        await sb.from('canvas_items').upsert({ ...tombstone, type: 'note' });
+      }
+      await sb.from('rooms').delete().eq('slug', slug);
+      if (activeChannel && App.state.roomSlug === slug) {
+        activeChannel.send({
+          type: 'broadcast',
+          event: 'room_deleted',
+          payload: { sessionId: App.state.sessionId },
+        });
+      }
+    } else {
+      localStorage.removeItem(getLocalMetaKey(slug));
+      localStorage.removeItem(getLocalItemsKey(slug));
+      localStorage.removeItem(`chaos_room_layers_${slug}`);
+      if (bc && App.state.roomSlug === slug) {
+        bc.postMessage({ type: 'room_deleted', sender: App.state.sessionId });
+      }
     }
 
-    App.inspector.logEvent('ROOM_UPGRADED_VIP', { room_slug: App.state.roomSlug });
+    sessionStorage.removeItem(`chaos_unlocked_${slug}`);
+    forgetRoom(slug);
+    App.inspector.logEvent('DELETE_ROOM', { room_slug: slug });
     return true;
   }
 
@@ -640,11 +823,12 @@ App.backend = (function () {
   return {
     init,
     joinRoom,
+    verifyRoomPassword,
     saveItem,
     saveLayerConfig,
     deleteItem,
     clearRoom,
-    upgradeVip,
+    deleteRoom,
     sendCursor,
     sendChaosShake,
     updateNicknamePresence,
