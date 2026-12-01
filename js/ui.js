@@ -237,11 +237,163 @@ App.ui = (function () {
 
   function setTool(toolName) {
     App.colorWheel?.close();
+    if (toolName !== 'draw' && toolName !== 'eraser') {
+      closeLayersPanel();
+    }
     App.state.tool = toolName;
     bumpAdaptiveTool(toolName);
     App.canvas.refreshToolInteractivity();
     updateDockUI();
     renderSubpanel();
+  }
+
+  // ==================== LAYERS PANEL ====================
+  function closeLayersPanel() {
+    const pop = document.getElementById('layers-popover');
+    if (pop) pop.classList.add('hidden');
+  }
+
+  function toggleLayersPanel(anchorEl) {
+    const pop = document.getElementById('layers-popover');
+    if (!pop) return;
+    const isHidden = pop.classList.contains('hidden');
+    if (!isHidden) {
+      closeLayersPanel();
+      return;
+    }
+    renderLayersPanel();
+    pop.classList.remove('hidden');
+
+    if (anchorEl) {
+      const rect = anchorEl.getBoundingClientRect();
+      const popRect = pop.getBoundingClientRect();
+      let left = rect.left + rect.width / 2 - popRect.width / 2;
+      let top = rect.top - popRect.height - 10;
+      left = Math.max(10, Math.min(window.innerWidth - popRect.width - 10, left));
+      if (top < 10) top = rect.bottom + 10;
+      pop.style.left = `${left}px`;
+      pop.style.top = `${top}px`;
+    }
+  }
+
+  function renderLayersPanel() {
+    const list = document.getElementById('layers-list');
+    if (!list) return;
+    list.innerHTML = '';
+
+    const layers = App.state.drawLayers;
+    // แสดง Layer บนสุดอยู่ด้านบน
+    for (let i = layers.length - 1; i >= 0; i--) {
+      const l = layers[i];
+      const isActive = l.id === App.state.activeDrawLayerId;
+      const strokeCount = App.state.items.filter(
+        (it) => it.type === 'stroke' && (it.layerId || 'layer_1') === l.id
+      ).length;
+
+      const row = document.createElement('div');
+      row.className = `rounded-2xl border p-2 transition space-y-1.5 ${
+        isActive
+          ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40'
+          : 'border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/60 hover:bg-zinc-100/70 dark:hover:bg-zinc-800/60'
+      }`;
+
+      const top = document.createElement('div');
+      top.className = 'flex items-center justify-between gap-1.5';
+
+      const leftPart = document.createElement('div');
+      leftPart.className = 'flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer';
+      leftPart.addEventListener('click', () => App.canvas.selectDrawLayer(l.id));
+
+      const eyeBtn = document.createElement('button');
+      eyeBtn.type = 'button';
+      eyeBtn.title = l.visible === false ? 'แสดง Layer' : 'ซ่อน Layer';
+      eyeBtn.className = `px-1.5 py-0.5 rounded-lg text-xs ${
+        l.visible === false ? 'opacity-40' : 'hover:bg-zinc-200/70 dark:hover:bg-zinc-700'
+      }`;
+      eyeBtn.textContent = l.visible === false ? '🙈' : '👁️';
+      eyeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        App.canvas.toggleLayerVisibility(l.id);
+      });
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'text-xs font-bold truncate';
+      nameEl.textContent = l.name;
+
+      const countEl = document.createElement('span');
+      countEl.className = 'text-[10px] font-mono text-zinc-400 shrink-0';
+      countEl.textContent = `(${strokeCount})`;
+
+      leftPart.append(eyeBtn, nameEl, countEl);
+
+      const controls = document.createElement('div');
+      controls.className = 'flex items-center gap-0.5 shrink-0';
+
+      const upBtn = document.createElement('button');
+      upBtn.type = 'button';
+      upBtn.title = 'ย้ายขึ้น';
+      upBtn.disabled = i === layers.length - 1;
+      upBtn.className = `px-1 py-0.5 rounded text-[11px] ${i === layers.length - 1 ? 'opacity-30' : 'hover:bg-zinc-200 dark:hover:bg-zinc-700'}`;
+      upBtn.textContent = '⬆️';
+      upBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        App.canvas.moveDrawLayer(l.id, 1);
+      });
+
+      const downBtn = document.createElement('button');
+      downBtn.type = 'button';
+      downBtn.title = 'ย้ายลง';
+      downBtn.disabled = i === 0;
+      downBtn.className = `px-1 py-0.5 rounded text-[11px] ${i === 0 ? 'opacity-30' : 'hover:bg-zinc-200 dark:hover:bg-zinc-700'}`;
+      downBtn.textContent = '⬇️';
+      downBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        App.canvas.moveDrawLayer(l.id, -1);
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.title = 'ลบ Layer';
+      delBtn.disabled = layers.length <= 1;
+      delBtn.className = `px-1 py-0.5 rounded text-[11px] ${layers.length <= 1 ? 'opacity-30' : 'text-rose-500 hover:bg-rose-500/10'}`;
+      delBtn.textContent = '🗑️';
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        App.canvas.deleteDrawLayer(l.id);
+      });
+
+      controls.append(upBtn, downBtn, delBtn);
+      top.append(leftPart, controls);
+
+      // Opacity Slider ต่อ Layer
+      const bot = document.createElement('div');
+      bot.className = 'flex items-center gap-2 px-1';
+      const opLabel = document.createElement('span');
+      opLabel.className = 'text-[10px] text-zinc-400 shrink-0';
+      opLabel.textContent = 'ทึบแสง';
+      const opSlider = document.createElement('input');
+      opSlider.type = 'range';
+      opSlider.min = '10';
+      opSlider.max = '100';
+      opSlider.value = String(Math.round((l.opacity ?? 1) * 100));
+      opSlider.className = 'flex-1 h-1.5 accent-indigo-600 cursor-pointer';
+      const opVal = document.createElement('span');
+      opVal.className = 'text-[10px] font-mono text-zinc-500 w-8 text-right shrink-0';
+      opVal.textContent = `${Math.round((l.opacity ?? 1) * 100)}%`;
+
+      opSlider.addEventListener('input', () => {
+        const v = Number(opSlider.value) / 100;
+        opVal.textContent = `${opSlider.value}%`;
+        App.canvas.setLayerOpacity(l.id, v, false);
+      });
+      opSlider.addEventListener('change', () => {
+        App.canvas.setLayerOpacity(l.id, Number(opSlider.value) / 100, true);
+      });
+
+      bot.append(opLabel, opSlider, opVal);
+      row.append(top, bot);
+      list.appendChild(row);
+    }
   }
 
   function renderSubpanel() {
@@ -252,24 +404,48 @@ App.ui = (function () {
     content.innerHTML = '';
     const tool = App.state.tool;
 
-    const addDivider = () => {
+    const makeRow = () => {
+      const r = document.createElement('div');
+      r.className = 'flex items-center gap-1.5 sm:gap-2';
+      content.appendChild(r);
+      return r;
+    };
+
+    const addDivider = (targetRow) => {
       const d = document.createElement('div');
       d.className = 'h-5 w-[1px] bg-zinc-200 dark:bg-zinc-700 mx-0.5 shrink-0';
-      content.appendChild(d);
+      targetRow.appendChild(d);
+    };
+
+    const makeLayerBtn = () => {
+      const activeMeta = App.state.drawLayers.find((l) => l.id === App.state.activeDrawLayerId) || App.state.drawLayers[0];
+      const layerBtn = document.createElement('button');
+      layerBtn.id = 'layers-toggle-btn';
+      layerBtn.type = 'button';
+      layerBtn.title = 'จัดการ Layer วาดรูป (เพิ่ม/สลับ/ซ่อน/ปรับทึบแสง)';
+      layerBtn.className = 'px-2.5 py-1 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 shrink-0 flex items-center gap-1';
+      layerBtn.textContent = `🗂️ ${activeMeta?.name || 'Layer 1'} (${App.state.drawLayers.length})`;
+      layerBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleLayersPanel(layerBtn);
+      });
+      return layerBtn;
     };
 
     if (tool === 'draw') {
+      // แถวที่ 1: วงล้อสี RGB + สีด่วน + สไลด์ปรับขนาดเส้น + ย้อนกลับ
+      const row1 = makeRow();
       const drawDotBtns = [];
       const syncDrawDots = () => {
         drawDotBtns.forEach(({ c, b }) => {
           const active = App.state.drawColor.toLowerCase() === c.toLowerCase();
-          b.className = `w-6 h-6 rounded-full shrink-0 border-2 transition-transform ${
+          b.className = `w-5 h-5 sm:w-6 sm:h-6 rounded-full shrink-0 border-2 transition-transform ${
             active ? 'scale-125 border-indigo-500 ring-2 ring-indigo-300' : 'border-zinc-300 dark:border-zinc-600'
           }`;
         });
       };
 
-      content.appendChild(
+      row1.appendChild(
         makeRgbWheelBtn({
           getHex: () => App.state.drawColor,
           title: 'เลือกสีปากกา RGB แบบวงกลม',
@@ -289,38 +465,93 @@ App.ui = (function () {
           renderSubpanel();
         });
         drawDotBtns.push({ c, b });
-        content.appendChild(b);
+        row1.appendChild(b);
       });
       syncDrawDots();
 
-      addDivider();
+      addDivider(row1);
 
-      App.CONFIG.DRAW_SIZES.forEach((s) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.title = `ขนาดเส้น ${s}px`;
-        b.className = `w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-          App.state.drawSize === s
-            ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-600'
-            : 'hover:bg-zinc-100 dark:hover:bg-zinc-800'
-        }`;
-        b.innerHTML = `<span class="rounded-full bg-current" style="width:${Math.min(s + 3, 16)}px; height:${Math.min(s + 3, 16)}px;"></span>`;
-        b.addEventListener('click', () => {
-          App.state.drawSize = s;
-          renderSubpanel();
-        });
-        content.appendChild(b);
+      const sizeWrap = document.createElement('div');
+      sizeWrap.className = 'flex items-center gap-1.5 shrink-0';
+      const sizeSlider = document.createElement('input');
+      sizeSlider.id = 'draw-size-slider';
+      sizeSlider.type = 'range';
+      sizeSlider.min = '1';
+      sizeSlider.max = '60';
+      sizeSlider.value = String(App.state.drawSize);
+      sizeSlider.title = 'เลื่อนปรับขนาดหัวแปรง';
+      sizeSlider.className = 'w-20 sm:w-24 h-1.5 accent-indigo-600 cursor-pointer';
+      const sizeLabel = document.createElement('span');
+      sizeLabel.id = 'draw-size-label';
+      sizeLabel.className = 'text-[11px] font-mono font-bold text-zinc-600 dark:text-zinc-300 w-9 shrink-0';
+      sizeLabel.textContent = `${App.state.drawSize}px`;
+      sizeSlider.addEventListener('input', () => {
+        App.state.drawSize = Number(sizeSlider.value);
+        sizeLabel.textContent = `${App.state.drawSize}px`;
       });
+      sizeWrap.append(sizeSlider, sizeLabel);
+      row1.appendChild(sizeWrap);
 
-      addDivider();
+      addDivider(row1);
 
       const undoBtn = document.createElement('button');
       undoBtn.type = 'button';
-      undoBtn.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 shrink-0';
+      undoBtn.className = 'px-2 py-1 rounded-lg text-xs font-semibold bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 shrink-0';
       undoBtn.textContent = '↩️ ย้อนกลับ';
       undoBtn.addEventListener('click', () => App.history.undo());
-      content.appendChild(undoBtn);
+      row1.appendChild(undoBtn);
+
+      // แถวที่ 2: หัวแปรง + ลายเส้น + ปุ่ม Layer
+      const row2 = makeRow();
+
+      App.CONFIG.BRUSH_HEADS.forEach((h) => {
+        const active = App.state.brushHead === h.id;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.brushHead = h.id;
+        b.title = `หัวแปรง: ${h.label}`;
+        b.className = `px-2 py-1 rounded-xl text-[11px] font-bold shrink-0 transition ${
+          active
+            ? 'bg-indigo-600 text-white shadow-sm'
+            : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
+        }`;
+        b.textContent = `${h.icon} ${h.label}`;
+        b.addEventListener('click', () => {
+          App.state.brushHead = h.id;
+          renderSubpanel();
+        });
+        row2.appendChild(b);
+      });
+
+      addDivider(row2);
+
+      const isSpray = App.state.brushHead === 'spray';
+      App.CONFIG.LINE_STYLES.forEach((st) => {
+        const active = App.state.lineStyle === st.id && !isSpray;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.lineStyle = st.id;
+        b.disabled = isSpray;
+        b.title = isSpray ? 'สเปรย์ใช้แบบจุดฟุ้ง' : `ลายเส้น: ${st.label}`;
+        b.className = `px-2 py-1 rounded-xl text-[11px] font-mono font-bold shrink-0 transition ${
+          isSpray
+            ? 'opacity-35 cursor-not-allowed bg-zinc-100 dark:bg-zinc-800'
+            : active
+              ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 shadow-sm'
+              : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
+        }`;
+        b.textContent = st.icon;
+        b.addEventListener('click', () => {
+          App.state.lineStyle = st.id;
+          renderSubpanel();
+        });
+        row2.appendChild(b);
+      });
+
+      addDivider(row2);
+      row2.appendChild(makeLayerBtn());
     } else if (tool === 'eraser') {
+      const row = makeRow();
       [
         { id: 'brush', label: '⭕ ลบตามวง' },
         { id: 'object', label: '🗑️ ลบทั้งชิ้น' },
@@ -339,43 +570,60 @@ App.ui = (function () {
           App.canvas.refreshToolInteractivity();
           renderSubpanel();
         });
-        content.appendChild(b);
+        row.appendChild(b);
       });
 
       if (App.state.eraserMode === 'brush') {
-        addDivider();
-        App.CONFIG.ERASER_SIZES.forEach((sz, idx) => {
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.title = `ขนาดวงยางลบ ${sz}px`;
-          const dotSize = 8 + idx * 4;
-          b.className = `w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-            App.state.eraserSize === sz
-              ? 'bg-rose-100 dark:bg-rose-950 text-rose-600'
-              : 'hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
-          }`;
-          b.innerHTML = `<span class="rounded-full border-2 border-current" style="width:${dotSize}px; height:${dotSize}px;"></span>`;
-          b.addEventListener('click', () => {
-            App.state.eraserSize = sz;
-            renderSubpanel();
-          });
-          content.appendChild(b);
+        addDivider(row);
+
+        const previewDot = document.createElement('span');
+        previewDot.className = 'rounded-full border-2 border-rose-500 bg-rose-500/15 shrink-0 inline-block';
+        const updateDot = (px) => {
+          const d = Math.max(8, Math.min(26, Math.round(px / 5)));
+          previewDot.style.width = `${d}px`;
+          previewDot.style.height = `${d}px`;
+        };
+        updateDot(App.state.eraserSize);
+
+        const slider = document.createElement('input');
+        slider.id = 'eraser-size-slider';
+        slider.type = 'range';
+        slider.min = '4';
+        slider.max = '150';
+        slider.value = String(App.state.eraserSize);
+        slider.title = 'เลื่อนปรับขนาดวงกลมยางลบ (4px - 150px)';
+        slider.className = 'w-24 sm:w-32 h-1.5 accent-rose-600 cursor-pointer';
+
+        const sizeBadge = document.createElement('span');
+        sizeBadge.id = 'eraser-size-label';
+        sizeBadge.className = 'text-[11px] font-mono font-bold text-rose-600 dark:text-rose-400 w-11 shrink-0';
+        sizeBadge.textContent = `${App.state.eraserSize}px`;
+
+        slider.addEventListener('input', () => {
+          App.state.eraserSize = Number(slider.value);
+          sizeBadge.textContent = `${App.state.eraserSize}px`;
+          updateDot(App.state.eraserSize);
         });
+
+        row.append(previewDot, slider, sizeBadge);
+        addDivider(row);
+        row.appendChild(makeLayerBtn());
       }
 
-      addDivider();
+      addDivider(row);
 
       const clearBtn = document.createElement('button');
       clearBtn.type = 'button';
       clearBtn.className = 'px-2.5 py-1.5 rounded-xl text-xs font-bold bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400 hover:bg-rose-100 shrink-0';
       clearBtn.textContent = '🧹 ล้างกระดาน';
       clearBtn.addEventListener('click', clearCurrentBoard);
-      content.appendChild(clearBtn);
+      row.appendChild(clearBtn);
     } else if (tool === 'note') {
+      const row = makeRow();
       const label = document.createElement('span');
       label.className = 'text-xs font-semibold text-zinc-500 px-1 shrink-0';
       label.textContent = 'สีโน้ต:';
-      content.appendChild(label);
+      row.appendChild(label);
 
       const noteDotBtns = [];
       const syncNoteDots = () => {
@@ -387,7 +635,7 @@ App.ui = (function () {
         });
       };
 
-      content.appendChild(
+      row.appendChild(
         makeRgbWheelBtn({
           getHex: () => App.state.noteColor,
           title: 'เลือกสีโน้ต RGB แบบวงกลม',
@@ -408,10 +656,11 @@ App.ui = (function () {
           renderSubpanel();
         });
         noteDotBtns.push({ c, b });
-        content.appendChild(b);
+        row.appendChild(b);
       });
       syncNoteDots();
     } else if (tool === 'sticker') {
+      const row = makeRow();
       App.CONFIG.MEME_STICKERS.forEach((emoji) => {
         const b = document.createElement('button');
         b.type = 'button';
@@ -426,18 +675,19 @@ App.ui = (function () {
           App.state.selectedSticker = emoji;
           renderSubpanel();
         });
-        content.appendChild(b);
+        row.appendChild(b);
       });
 
-      addDivider();
+      addDivider(row);
 
       const randBtn = document.createElement('button');
       randBtn.type = 'button';
       randBtn.className = 'px-2.5 py-1.5 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300 hover:bg-indigo-100 shrink-0';
       randBtn.textContent = '🎲 สุ่มแปะเลย';
       randBtn.addEventListener('click', () => App.canvas.dropRandomSticker());
-      content.appendChild(randBtn);
+      row.appendChild(randBtn);
     } else if (tool === 'chaos') {
+      const row = makeRow();
       App.CONFIG.CHAOS_MODES.forEach((it) => {
         const b = document.createElement('button');
         b.type = 'button';
@@ -451,34 +701,35 @@ App.ui = (function () {
           App.state.selectedChaos = it.id;
           renderSubpanel();
         });
-        content.appendChild(b);
+        row.appendChild(b);
       });
 
-      addDivider();
+      addDivider(row);
 
       const fireBtn = document.createElement('button');
       fireBtn.type = 'button';
       fireBtn.className = 'px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-600 text-white hover:bg-rose-700 shrink-0';
       fireBtn.textContent = '💥 ปล่อยกลางจอ';
       fireBtn.addEventListener('click', () => App.canvas.triggerChaos(undefined, undefined, App.state.selectedChaos));
-      content.appendChild(fireBtn);
+      row.appendChild(fireBtn);
     } else if (tool === 'select' && App.state.selectedItemId) {
       const item = App.canvas.getItemById(App.state.selectedItemId);
       if (item) {
+        const row = makeRow();
         if (item.type === 'note') {
           const editBtn = document.createElement('button');
           editBtn.type = 'button';
           editBtn.className = 'px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300 shrink-0';
           editBtn.textContent = '✏️ แก้ไข';
           editBtn.addEventListener('click', () => openNoteEditor(item.id));
-          content.appendChild(editBtn);
+          row.appendChild(editBtn);
 
           const pinBtn = document.createElement('button');
           pinBtn.type = 'button';
           pinBtn.className = 'px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300 shrink-0';
           pinBtn.textContent = item.locked ? '🔓 ปลดหมุด' : '📌 ปักหมุด';
           pinBtn.addEventListener('click', () => App.canvas.toggleNotePin(item.id));
-          content.appendChild(pinBtn);
+          row.appendChild(pinBtn);
         }
 
         const dupBtn = document.createElement('button');
@@ -486,14 +737,14 @@ App.ui = (function () {
         dupBtn.className = 'px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-zinc-100 dark:bg-zinc-800 shrink-0';
         dupBtn.textContent = '📋 ทำซ้ำ';
         dupBtn.addEventListener('click', () => App.canvas.duplicateItem(item.id));
-        content.appendChild(dupBtn);
+        row.appendChild(dupBtn);
 
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.className = 'px-2.5 py-1.5 rounded-xl text-xs font-bold bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-400 shrink-0';
         delBtn.textContent = '🗑️ ลบ';
         delBtn.addEventListener('click', () => App.canvas.deleteSelected());
-        content.appendChild(delBtn);
+        row.appendChild(delBtn);
       }
     }
 
@@ -696,6 +947,9 @@ App.ui = (function () {
     updateDockUI,
     setTool,
     renderSubpanel,
+    toggleLayersPanel,
+    closeLayersPanel,
+    renderLayersPanel,
     updateDeleteBtn,
     applyLockState,
     toggleTheme,

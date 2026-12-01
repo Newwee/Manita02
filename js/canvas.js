@@ -1,17 +1,19 @@
 /**
- * canvas.js — กระดาน Konva แบบ Real-time (วาดเส้น, ยางลบตามวง/ลบทั้งชิ้น, โน้ต, สติกเกอร์, ป่วนบอร์ด, คลิกขวา, Undo/Redo)
+ * canvas.js — กระดาน Konva แบบ Real-time (Multi-Layer วาดรูป, หัวแปรง/ลายเส้น, สเปรย์, ยางลบตามวง, โน้ต, สติกเกอร์, ป่วนบอร์ด)
  */
 window.App = window.App || {};
 
 App.canvas = (function () {
   let stage;
   let objectsLayer; // โน้ต, สติกเกอร์, ไอเทมป่วน
-  let drawLayer;    // เส้นวาด + เส้นยางลบ destination-out
-  let uiLayer;      // Transformer + เอฟเฟกต์แตรลม
+  let drawLayerMap = {}; // { [layerId]: Konva.Layer }
+  let uiLayer; // Transformer + เอฟเฟกต์แตรลม
   let transformer;
 
   let isDrawing = false;
   let currentLine = null;
+  let currentSprayShape = null;
+  let currentSprayDots = [];
 
   let isErasing = false;
   let currentEraserLine = null;
@@ -30,12 +32,12 @@ App.canvas = (function () {
     });
 
     objectsLayer = new Konva.Layer();
-    drawLayer = new Konva.Layer();
     uiLayer = new Konva.Layer();
 
     stage.add(objectsLayer);
-    stage.add(drawLayer);
     stage.add(uiLayer);
+
+    syncDrawLayers();
 
     transformer = new Konva.Transformer({
       borderStroke: '#6366f1',
@@ -64,9 +66,74 @@ App.canvas = (function () {
     return JSON.parse(JSON.stringify(obj));
   }
 
+  function isDrawKonvaLayer(layer) {
+    return layer && Object.values(drawLayerMap).includes(layer);
+  }
+
+  function ensureDrawLayer(layerId) {
+    const id = layerId || 'layer_1';
+    if (drawLayerMap[id]) return drawLayerMap[id];
+
+    const lyr = new Konva.Layer();
+    drawLayerMap[id] = lyr;
+    stage.add(lyr);
+
+    if (!App.state.drawLayers.some((l) => l.id === id)) {
+      App.state.drawLayers.push({
+        id,
+        name: `Layer ${App.state.drawLayers.length + 1}`,
+        visible: true,
+        opacity: 1,
+      });
+    }
+    syncDrawLayers();
+    return lyr;
+  }
+
+  function syncDrawLayers() {
+    if (!stage) return;
+    const desiredIds = new Set(App.state.drawLayers.map((l) => l.id));
+
+    // ลบ Konva Layer ที่ถูกลบออกไปแล้ว
+    Object.keys(drawLayerMap).forEach((id) => {
+      if (!desiredIds.has(id)) {
+        drawLayerMap[id].destroy();
+        delete drawLayerMap[id];
+      }
+    });
+
+    objectsLayer.zIndex(0);
+    App.state.drawLayers.forEach((meta, idx) => {
+      if (!drawLayerMap[meta.id]) {
+        const lyr = new Konva.Layer();
+        drawLayerMap[meta.id] = lyr;
+        stage.add(lyr);
+      }
+      const konvaLyr = drawLayerMap[meta.id];
+      konvaLyr.visible(meta.visible !== false);
+      konvaLyr.opacity(meta.opacity ?? 1);
+      konvaLyr.zIndex(idx + 1);
+      konvaLyr.batchDraw();
+    });
+
+    uiLayer.moveToTop();
+    uiLayer.batchDraw();
+  }
+
+  function getActiveLayerMeta() {
+    const layers = App.state.drawLayers;
+    return layers.find((l) => l.id === App.state.activeDrawLayerId) || layers[0];
+  }
+
   function findNodeById(id) {
     if (!id) return null;
-    return objectsLayer.findOne('#' + id) || drawLayer.findOne('#' + id);
+    const obj = objectsLayer.findOne('#' + id);
+    if (obj) return obj;
+    for (const lyr of Object.values(drawLayerMap)) {
+      const found = lyr.findOne('#' + id);
+      if (found) return found;
+    }
+    return null;
   }
 
   function getRelativePos() {
@@ -150,7 +217,7 @@ App.canvas = (function () {
       node &&
       node.getParent &&
       node.getParent() !== objectsLayer &&
-      node.getParent() !== drawLayer
+      !isDrawKonvaLayer(node.getParent())
     ) {
       node = node.getParent();
     }
@@ -213,6 +280,29 @@ App.canvas = (function () {
     App.backend.deleteItem(id, 'ERASE_ITEM');
   }
 
+  function getDashArray(lineStyle, size) {
+    const w = Math.max(2, size || 6);
+    if (lineStyle === 'dashed') return [Math.max(8, w * 2.6), Math.max(6, w * 1.7)];
+    if (lineStyle === 'dotted') return [0.1, Math.max(7, w * 2.1)];
+    if (lineStyle === 'dashdot') return [Math.max(10, w * 3), Math.max(5, w * 1.5), 0.1, Math.max(5, w * 1.5)];
+    return [];
+  }
+
+  function addSprayDots(pos) {
+    if (currentSprayDots.length >= 900) return;
+    const radius = Math.max(8, App.state.drawSize * 1.35);
+    const count = Math.min(22, Math.max(8, Math.round(App.state.drawSize * 0.6)));
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const dist = Math.sqrt(Math.random()) * radius;
+      currentSprayDots.push({
+        x: Math.round((pos.x + Math.cos(angle) * dist) * 10) / 10,
+        y: Math.round((pos.y + Math.sin(angle) * dist) * 10) / 10,
+        r: Math.round((0.8 + Math.random() * Math.max(1.2, App.state.drawSize * 0.12)) * 10) / 10,
+      });
+    }
+  }
+
   function bindStageEvents() {
     stage.on('dragmove', () => {
       App.presence.renderCursors();
@@ -235,7 +325,7 @@ App.canvas = (function () {
       let targetNode = resolveItemNodeFromTarget(e.target);
       if (!targetNode && stage.getPointerPosition()) {
         const prevStates = [];
-        [objectsLayer, drawLayer].forEach((lyr) => {
+        [objectsLayer, ...Object.values(drawLayerMap)].forEach((lyr) => {
           lyr.getChildren().forEach((n) => {
             if (n.name() !== 'eraser-stroke' && !n.listening()) {
               prevStates.push(n);
@@ -263,6 +353,7 @@ App.canvas = (function () {
 
     stage.on('mousedown touchstart', (e) => {
       App.contextMenu?.hide();
+      App.colorWheel?.close();
       if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
         document.activeElement.blur();
       }
@@ -287,24 +378,69 @@ App.canvas = (function () {
 
       const tool = App.state.tool;
       if (tool === 'draw') {
+        const layerMeta = getActiveLayerMeta();
+        if (layerMeta && layerMeta.visible === false) {
+          App.ui.showToast('👁️', `${layerMeta.name} ถูกซ่อนอยู่ กดเปิดตาในเมนู Layer ก่อนวาด`);
+          return;
+        }
+        const activeKonvaLyr = ensureDrawLayer(layerMeta?.id || 'layer_1');
         isDrawing = true;
-        currentLine = new Konva.Line({
-          stroke: App.state.drawColor,
-          strokeWidth: App.state.drawSize,
-          globalCompositeOperation: 'source-over',
-          lineCap: 'round',
-          lineJoin: 'round',
-          tension: 0.45,
-          points: [pos.x, pos.y],
-          listening: false,
-        });
-        drawLayer.add(currentLine);
+
+        if (App.state.brushHead === 'spray') {
+          currentSprayDots = [];
+          addSprayDots(pos);
+          currentSprayShape = new Konva.Shape({
+            listening: false,
+            sceneFunc: (ctx) => {
+              ctx.fillStyle = App.state.drawColor;
+              ctx.beginPath();
+              for (const d of currentSprayDots) {
+                ctx.moveTo(d.x + d.r, d.y);
+                ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+              }
+              ctx.fill();
+            },
+          });
+          activeKonvaLyr.add(currentSprayShape);
+          activeKonvaLyr.batchDraw();
+        } else {
+          const head = App.state.brushHead;
+          const style = App.state.lineStyle;
+          const size = App.state.drawSize;
+          const color = App.state.drawColor;
+          const isMarker = head === 'marker';
+          const isNeon = head === 'neon';
+
+          currentLine = new Konva.Line({
+            stroke: color,
+            strokeWidth: isMarker ? Math.max(10, size * 1.8) : size,
+            opacity: isMarker ? 0.42 : 1,
+            globalCompositeOperation: 'source-over',
+            lineCap: style === 'dotted' ? 'round' : isMarker ? 'square' : 'round',
+            lineJoin: 'round',
+            tension: 0.45,
+            dash: getDashArray(style, isMarker ? Math.max(10, size * 1.8) : size),
+            shadowColor: isNeon ? color : undefined,
+            shadowBlur: isNeon ? Math.max(10, size * 1.8) : 0,
+            shadowOpacity: isNeon ? 0.95 : 0,
+            points: [pos.x, pos.y],
+            listening: false,
+          });
+          activeKonvaLyr.add(currentLine);
+          activeKonvaLyr.batchDraw();
+        }
       } else if (tool === 'eraser') {
-        isErasing = true;
         const pt = e.evt.touches ? e.evt.touches[0] : e.evt;
         if (pt) updateEraserCursor(pt.clientX, pt.clientY, true);
 
         if (App.state.eraserMode === 'brush') {
+          const layerMeta = getActiveLayerMeta();
+          if (layerMeta && layerMeta.visible === false) {
+            App.ui.showToast('👁️', `${layerMeta.name} ถูกซ่อนอยู่ กดเปิดตาในเมนู Layer ก่อนลบ`);
+            return;
+          }
+          isErasing = true;
+          const activeKonvaLyr = ensureDrawLayer(layerMeta?.id || 'layer_1');
           currentEraserLine = new Konva.Line({
             stroke: '#000000',
             strokeWidth: App.state.eraserSize,
@@ -315,9 +451,10 @@ App.canvas = (function () {
             points: [pos.x, pos.y],
             listening: false,
           });
-          drawLayer.add(currentEraserLine);
-          drawLayer.batchDraw();
+          activeKonvaLyr.add(currentEraserLine);
+          activeKonvaLyr.batchDraw();
         } else {
+          isErasing = true;
           eraseBatch = [];
           erasedIdsInStroke = new Set();
           eraseObjectAtPointer();
@@ -387,17 +524,21 @@ App.canvas = (function () {
       if (isErasing && App.state.tool === 'eraser') {
         if (App.state.eraserMode === 'brush' && currentEraserLine && pos) {
           currentEraserLine.points(currentEraserLine.points().concat([pos.x, pos.y]));
-          drawLayer.batchDraw();
+          currentEraserLine.getLayer()?.batchDraw();
         } else if (App.state.eraserMode === 'object') {
           eraseObjectAtPointer();
         }
         return;
       }
 
-      if (!isDrawing || !currentLine || App.state.tool !== 'draw') return;
-      if (!pos) return;
-      currentLine.points(currentLine.points().concat([pos.x, pos.y]));
-      drawLayer.batchDraw();
+      if (!isDrawing || App.state.tool !== 'draw' || !pos) return;
+      if (currentSprayShape) {
+        addSprayDots(pos);
+        currentSprayShape.getLayer()?.batchDraw();
+      } else if (currentLine) {
+        currentLine.points(currentLine.points().concat([pos.x, pos.y]));
+        currentLine.getLayer()?.batchDraw();
+      }
     });
 
     stage.on('mouseup touchend', () => {
@@ -408,11 +549,13 @@ App.canvas = (function () {
         isErasing = false;
         if (App.state.eraserMode === 'brush' && currentEraserLine) {
           const pts = currentEraserLine.points();
+          const lyr = currentEraserLine.getLayer();
           currentEraserLine.destroy();
           currentEraserLine = null;
 
           if (pts.length >= 2 && !App.state.isLocked) {
             const now = Date.now();
+            const layerId = getActiveLayerMeta()?.id || 'layer_1';
             const finalPts =
               pts.length === 2
                 ? [Math.round(pts[0] * 10) / 10, Math.round(pts[1] * 10) / 10, Math.round((pts[0] + 0.1) * 10) / 10, Math.round((pts[1] + 0.1) * 10) / 10]
@@ -421,6 +564,7 @@ App.canvas = (function () {
             const item = {
               id: 'eraser_' + now + '_' + Math.random().toString(36).substring(2, 6),
               type: 'eraser_stroke',
+              layerId,
               author: App.state.nickname,
               updatedBy: App.state.nickname,
               createdAt: now,
@@ -439,7 +583,7 @@ App.canvas = (function () {
             App.history.push({ type: 'add', before: null, after: item, label: 'ลบตามวงยางลบ' });
             App.backend.saveItem(item, 'ERASE_BRUSH');
           } else {
-            drawLayer.batchDraw();
+            lyr?.batchDraw();
           }
         } else if (eraseBatch.length > 0) {
           App.history.push({
@@ -453,36 +597,87 @@ App.canvas = (function () {
         erasedIdsInStroke = new Set();
       }
 
-      if (isDrawing && currentLine) {
+      if (isDrawing) {
         isDrawing = false;
-        const pts = currentLine.points();
-        currentLine.destroy();
-        currentLine = null;
+        const layerId = getActiveLayerMeta()?.id || 'layer_1';
+        const now = Date.now();
 
-        if (pts.length > 2 && !App.state.isLocked) {
-          const now = Date.now();
-          const item = {
-            id: 'stroke_' + now + '_' + Math.random().toString(36).substring(2, 6),
-            type: 'stroke',
-            author: App.state.nickname,
-            updatedBy: App.state.nickname,
-            createdAt: now,
-            updatedAt: now,
-            lastAction: 'วาดเส้น',
-            points: pts.map((v) => Math.round(v * 10) / 10),
-            strokeColor: App.state.drawColor,
-            strokeWidth: App.state.drawSize,
-            x: 0,
-            y: 0,
-            rotation: 0,
-            scaleX: 1,
-            scaleY: 1,
-          };
-          renderStrokeNode(item);
-          App.history.push({ type: 'add', before: null, after: item, label: 'วาดเส้น' });
-          App.backend.saveItem(item, 'COMMIT_STROKE');
-        } else {
-          drawLayer.batchDraw();
+        if (currentSprayShape) {
+          const lyr = currentSprayShape.getLayer();
+          const dots = currentSprayDots.slice();
+          currentSprayShape.destroy();
+          currentSprayShape = null;
+          currentSprayDots = [];
+
+          if (dots.length && !App.state.isLocked) {
+            const item = {
+              id: 'stroke_' + now + '_' + Math.random().toString(36).substring(2, 6),
+              type: 'stroke',
+              layerId,
+              brushHead: 'spray',
+              lineStyle: 'solid',
+              author: App.state.nickname,
+              updatedBy: App.state.nickname,
+              createdAt: now,
+              updatedAt: now,
+              lastAction: 'พ่นสเปรย์',
+              sprayDots: dots,
+              strokeColor: App.state.drawColor,
+              strokeWidth: App.state.drawSize,
+              x: 0,
+              y: 0,
+              rotation: 0,
+              scaleX: 1,
+              scaleY: 1,
+            };
+            renderStrokeNode(item);
+            App.history.push({ type: 'add', before: null, after: item, label: 'พ่นสเปรย์' });
+            App.backend.saveItem(item, 'COMMIT_STROKE');
+          } else {
+            lyr?.batchDraw();
+          }
+        } else if (currentLine) {
+          const lyr = currentLine.getLayer();
+          const pts = currentLine.points();
+          currentLine.destroy();
+          currentLine = null;
+
+          if (pts.length >= 2 && !App.state.isLocked) {
+            const head = App.state.brushHead;
+            const style = App.state.lineStyle;
+            const size = App.state.drawSize;
+            const finalPts =
+              pts.length === 2
+                ? [Math.round(pts[0] * 10) / 10, Math.round(pts[1] * 10) / 10, Math.round((pts[0] + 0.1) * 10) / 10, Math.round((pts[1] + 0.1) * 10) / 10]
+                : pts.map((v) => Math.round(v * 10) / 10);
+
+            const headMeta = App.CONFIG.BRUSH_HEADS.find((b) => b.id === head);
+            const item = {
+              id: 'stroke_' + now + '_' + Math.random().toString(36).substring(2, 6),
+              type: 'stroke',
+              layerId,
+              brushHead: head,
+              lineStyle: style,
+              author: App.state.nickname,
+              updatedBy: App.state.nickname,
+              createdAt: now,
+              updatedAt: now,
+              lastAction: `วาดเส้น (${headMeta ? headMeta.label : 'ปากกา'})`,
+              points: finalPts,
+              strokeColor: App.state.drawColor,
+              strokeWidth: head === 'marker' ? Math.max(10, size * 1.8) : size,
+              x: 0,
+              y: 0,
+              rotation: 0,
+              scaleX: 1,
+              scaleY: 1,
+            };
+            renderStrokeNode(item);
+            App.history.push({ type: 'add', before: null, after: item, label: item.lastAction });
+            App.backend.saveItem(item, 'COMMIT_STROKE');
+          } else {
+            lyr?.batchDraw();
+          }
         }
       }
     });
@@ -661,31 +856,106 @@ App.canvas = (function () {
     attachTransformListeners(group, item.id, 'ย้าย/ปรับขนาดโน้ต', 'COMMIT_MOVE');
   }
 
-  function renderStrokeNode(item) {
+  function renderSprayStrokeNode(item, targetLayer) {
     const isSelect = App.state.tool === 'select';
     const isObjEraser = App.state.tool === 'eraser' && App.state.eraserMode === 'object';
+    const dots = item.sprayDots || [];
+
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const d of dots) {
+      if (d.x - d.r < minX) minX = d.x - d.r;
+      if (d.x + d.r > maxX) maxX = d.x + d.r;
+      if (d.y - d.r < minY) minY = d.y - d.r;
+      if (d.y + d.r > maxY) maxY = d.y + d.r;
+    }
+    if (!Number.isFinite(minX)) { minX = 0; maxX = 10; minY = 0; maxY = 10; }
+
+    const shape = new Konva.Shape({
+      id: item.id,
+      x: item.x ?? 0,
+      y: item.y ?? 0,
+      rotation: item.rotation ?? 0,
+      scaleX: item.scaleX ?? 1,
+      scaleY: item.scaleY ?? 1,
+      draggable: isSelect && !App.state.isLocked,
+      listening: isSelect || isObjEraser,
+      name: 'stroke-line',
+      sceneFunc: (ctx) => {
+        ctx.fillStyle = shape.getAttr('sprayColor') || item.strokeColor || '#ef4444';
+        ctx.beginPath();
+        for (const d of dots) {
+          ctx.moveTo(d.x + d.r, d.y);
+          ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+        }
+        ctx.fill();
+      },
+      hitFunc: (ctx, shp) => {
+        ctx.beginPath();
+        ctx.rect(minX - 6, minY - 6, maxX - minX + 12, maxY - minY + 12);
+        ctx.closePath();
+        ctx.fillStrokeShape(shp);
+      },
+    });
+    shape.setAttr('sprayColor', item.strokeColor || '#ef4444');
+    shape.getSelfRect = () => ({ x: minX, y: minY, width: maxX - minX, height: maxY - minY });
+
+    targetLayer.add(shape);
+    targetLayer.batchDraw();
+
+    shape.on('click tap', (e) => {
+      if (e.evt.button === 2) return;
+      if (App.state.isLocked || App.state.tool !== 'select') return;
+      e.cancelBubble = true;
+      setSelectedItem(item.id);
+    });
+
+    attachTransformListeners(shape, item.id, 'ย้าย/ปรับขนาดสเปรย์', 'COMMIT_MOVE_STROKE');
+  }
+
+  function renderStrokeNode(item) {
+    const targetLayer = ensureDrawLayer(item.layerId || 'layer_1');
+
+    if (item.brushHead === 'spray' && Array.isArray(item.sprayDots)) {
+      renderSprayStrokeNode(item, targetLayer);
+      return;
+    }
+
+    const isSelect = App.state.tool === 'select';
+    const isObjEraser = App.state.tool === 'eraser' && App.state.eraserMode === 'object';
+    const head = item.brushHead || 'pen';
+    const style = item.lineStyle || 'solid';
+    const size = item.strokeWidth || 6;
+    const color = item.strokeColor || '#ef4444';
+    const isMarker = head === 'marker';
+    const isNeon = head === 'neon';
+
     const line = new Konva.Line({
       id: item.id,
       points: item.points || [],
-      stroke: item.strokeColor || '#ef4444',
-      strokeWidth: item.strokeWidth || 6,
+      stroke: color,
+      strokeWidth: size,
+      opacity: isMarker ? 0.42 : 1,
       x: item.x ?? 0,
       y: item.y ?? 0,
       rotation: item.rotation ?? 0,
       scaleX: item.scaleX ?? 1,
       scaleY: item.scaleY ?? 1,
       globalCompositeOperation: 'source-over',
-      lineCap: 'round',
+      lineCap: style === 'dotted' ? 'round' : isMarker ? 'square' : 'round',
       lineJoin: 'round',
       tension: 0.45,
+      dash: getDashArray(style, size),
+      shadowColor: isNeon ? color : undefined,
+      shadowBlur: isNeon ? Math.max(10, size * 1.8) : 0,
+      shadowOpacity: isNeon ? 0.95 : 0,
       hitStrokeWidth: 18,
       draggable: isSelect && !App.state.isLocked,
       listening: isSelect || isObjEraser,
       name: 'stroke-line',
     });
 
-    drawLayer.add(line);
-    drawLayer.batchDraw();
+    targetLayer.add(line);
+    targetLayer.batchDraw();
 
     line.on('click tap', (e) => {
       if (e.evt.button === 2) return;
@@ -698,6 +968,7 @@ App.canvas = (function () {
   }
 
   function renderEraserStrokeNode(item) {
+    const targetLayer = ensureDrawLayer(item.layerId || 'layer_1');
     const line = new Konva.Line({
       id: item.id,
       points: item.points || [],
@@ -717,8 +988,8 @@ App.canvas = (function () {
       name: 'eraser-stroke',
     });
 
-    drawLayer.add(line);
-    drawLayer.batchDraw();
+    targetLayer.add(line);
+    targetLayer.batchDraw();
   }
 
   function renderStickerNode(item, animate = false) {
@@ -1046,10 +1317,11 @@ App.canvas = (function () {
   function loadItems(items) {
     setSelectedItem(null);
     objectsLayer.destroyChildren();
-    drawLayer.destroyChildren();
+    Object.values(drawLayerMap).forEach((lyr) => lyr.destroyChildren());
+    syncDrawLayers();
     (items || []).forEach((item) => renderNodeByType(item));
     objectsLayer.draw();
-    drawLayer.draw();
+    Object.values(drawLayerMap).forEach((lyr) => lyr.draw());
   }
 
   function applyLocalSnapshot(item) {
@@ -1086,17 +1358,20 @@ App.canvas = (function () {
       }
       objectsLayer.batchDraw();
     } else if (item.type === 'stroke') {
-      if (item.strokeColor && existing.stroke() !== item.strokeColor) {
+      if (item.brushHead === 'spray') {
+        if (item.strokeColor) existing.setAttr('sprayColor', item.strokeColor);
+      } else if (item.strokeColor && existing.stroke() !== item.strokeColor) {
         existing.stroke(item.strokeColor);
+        if (item.brushHead === 'neon') existing.shadowColor(item.strokeColor);
       }
-      drawLayer.batchDraw();
+      existing.getLayer()?.batchDraw();
     } else if (item.type === 'sticker') {
       if (item.emoji && existing.text() !== item.emoji) {
         existing.text(item.emoji);
       }
       objectsLayer.batchDraw();
     } else {
-      objectsLayer.batchDraw();
+      existing.getLayer()?.batchDraw();
     }
   }
 
@@ -1113,7 +1388,7 @@ App.canvas = (function () {
   }
 
   function refreshToolInteractivity() {
-    if (!stage || !objectsLayer || !drawLayer) return;
+    if (!stage || !objectsLayer) return;
     const tool = App.state.tool;
     const isSelect = tool === 'select';
     const isObjEraser = tool === 'eraser' && App.state.eraserMode === 'object';
@@ -1144,18 +1419,107 @@ App.canvas = (function () {
       node.draggable(isSelect && !App.state.isLocked && !(item && item.locked));
     });
 
-    drawLayer.getChildren().forEach((node) => {
-      if (node.name() === 'eraser-stroke') {
-        node.listening(false);
-        node.draggable(false);
-      } else {
-        node.listening(isSelect || isObjEraser);
-        node.draggable(isSelect && !App.state.isLocked);
-      }
+    Object.values(drawLayerMap).forEach((lyr) => {
+      lyr.getChildren().forEach((node) => {
+        if (node.name() === 'eraser-stroke') {
+          node.listening(false);
+          node.draggable(false);
+        } else {
+          node.listening(isSelect || isObjEraser);
+          node.draggable(isSelect && !App.state.isLocked);
+        }
+      });
+      lyr.batchDraw();
     });
 
     objectsLayer.batchDraw();
-    drawLayer.batchDraw();
+  }
+
+  // ==================== LAYER MANAGEMENT API ====================
+  function addDrawLayer() {
+    if (App.state.isLocked) {
+      App.ui.showToast('🔒', 'ห้องหมดเวลาแล้ว');
+      return;
+    }
+    if (App.state.drawLayers.length >= 10) {
+      App.ui.showToast('🗂️', 'สร้างได้สูงสุด 10 Layer ต่อห้อง');
+      return;
+    }
+    const nextNum = App.state.drawLayers.length + 1;
+    const id = 'layer_' + Date.now().toString(36) + '_' + nextNum;
+    App.state.drawLayers.push({
+      id,
+      name: `Layer ${nextNum}`,
+      visible: true,
+      opacity: 1,
+    });
+    App.state.activeDrawLayerId = id;
+    syncDrawLayers();
+    App.backend.saveLayerConfig();
+    App.ui.renderLayersPanel();
+    App.ui.renderSubpanel();
+    App.ui.showToast('🗂️', `เพิ่ม Layer ${nextNum} แล้ว`);
+  }
+
+  function selectDrawLayer(layerId) {
+    App.state.activeDrawLayerId = layerId;
+    App.ui.renderLayersPanel();
+    App.ui.renderSubpanel();
+  }
+
+  function toggleLayerVisibility(layerId) {
+    const meta = App.state.drawLayers.find((l) => l.id === layerId);
+    if (!meta) return;
+    meta.visible = meta.visible === false;
+    syncDrawLayers();
+    App.backend.saveLayerConfig();
+    App.ui.renderLayersPanel();
+  }
+
+  function setLayerOpacity(layerId, opacity, commit = false) {
+    const meta = App.state.drawLayers.find((l) => l.id === layerId);
+    if (!meta) return;
+    meta.opacity = Math.max(0.1, Math.min(1, Number(opacity)));
+    syncDrawLayers();
+    if (commit) {
+      App.backend.saveLayerConfig();
+    }
+  }
+
+  function moveDrawLayer(layerId, dir) {
+    const arr = App.state.drawLayers;
+    const idx = arr.findIndex((l) => l.id === layerId);
+    if (idx < 0) return;
+    const targetIdx = idx + dir;
+    if (targetIdx < 0 || targetIdx >= arr.length) return;
+    const [moved] = arr.splice(idx, 1);
+    arr.splice(targetIdx, 0, moved);
+    syncDrawLayers();
+    App.backend.saveLayerConfig();
+    App.ui.renderLayersPanel();
+  }
+
+  async function deleteDrawLayer(layerId) {
+    if (App.state.isLocked) return;
+    if (App.state.drawLayers.length <= 1) {
+      App.ui.showToast('🗂️', 'ต้องมีอย่างน้อย 1 Layer');
+      return;
+    }
+    const itemsInLayer = App.state.items.filter(
+      (i) => (i.type === 'stroke' || i.type === 'eraser_stroke') && (i.layerId || 'layer_1') === layerId
+    );
+    for (const item of itemsInLayer) {
+      await App.backend.deleteItem(item.id, 'DELETE_ITEM');
+    }
+    App.state.drawLayers = App.state.drawLayers.filter((l) => l.id !== layerId);
+    if (App.state.activeDrawLayerId === layerId) {
+      App.state.activeDrawLayerId = App.state.drawLayers[0].id;
+    }
+    syncDrawLayers();
+    await App.backend.saveLayerConfig();
+    App.ui.renderLayersPanel();
+    App.ui.renderSubpanel();
+    App.ui.showToast('🗑️', 'ลบ Layer เรียบร้อย');
   }
 
   function getItemById(id) {
@@ -1236,7 +1600,7 @@ App.canvas = (function () {
     applyRemoteUpsert(updated);
     App.history.push({ type: 'update', before: beforeSnap, after: updated, label: 'เปลี่ยนสี' });
     App.backend.saveItem(updated, 'CHANGE_COLOR');
-    App.ui.showToast('🎨', `เปลี่ยนสีเรียบร้อยแล้ว`);
+    App.ui.showToast('🎨', 'เปลี่ยนสีเรียบร้อยแล้ว');
   }
 
   function bringToFront(id) {
@@ -1305,6 +1669,16 @@ App.canvas = (function () {
   }
 
   function getStrokeCenter(item) {
+    if (item.brushHead === 'spray' && Array.isArray(item.sprayDots) && item.sprayDots.length) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const d of item.sprayDots) {
+        if (d.x < minX) minX = d.x;
+        if (d.x > maxX) maxX = d.x;
+        if (d.y < minY) minY = d.y;
+        if (d.y > maxY) maxY = d.y;
+      }
+      return { x: (minX + maxX) / 2 + (item.x || 0), y: (minY + maxY) / 2 + (item.y || 0) };
+    }
     const pts = item.points || [];
     if (!pts.length) return { x: item.x || 0, y: item.y || 0 };
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -1363,6 +1737,7 @@ App.canvas = (function () {
       ...src,
       id,
       locked: false,
+      layerId: src.type === 'stroke' ? (getActiveLayerMeta()?.id || src.layerId || 'layer_1') : src.layerId,
       author: App.state.nickname,
       updatedBy: App.state.nickname,
       createdAt: now,
@@ -1446,6 +1821,7 @@ App.canvas = (function () {
 
     const dataURL = stage.toDataURL({ pixelRatio: 2 });
     bgLayer.destroy();
+    syncDrawLayers();
     if (prevSelected) setSelectedItem(prevSelected);
     else stage.draw();
 
@@ -1466,6 +1842,13 @@ App.canvas = (function () {
     worldToScreen,
     getZoomPercent,
     resetViewport,
+    syncDrawLayers,
+    addDrawLayer,
+    selectDrawLayer,
+    toggleLayerVisibility,
+    setLayerOpacity,
+    moveDrawLayer,
+    deleteDrawLayer,
     addStickyNote: createStickyNote,
     createSticker,
     dropRandomSticker,

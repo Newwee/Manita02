@@ -25,7 +25,7 @@ begin
   alter table public.canvas_items drop constraint if exists canvas_items_type_check;
   alter table public.canvas_items
     add constraint canvas_items_type_check
-    check (type in ('note', 'stroke', 'eraser_stroke', 'sticker', 'chaos'));
+    check (type in ('note', 'stroke', 'eraser_stroke', 'sticker', 'chaos', 'layer_config'));
 end $$;
 
 create index if not exists idx_canvas_items_room_created

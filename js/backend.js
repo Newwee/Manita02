@@ -78,6 +78,8 @@ App.backend = (function () {
     App.state.roomTitle = defaultTitle;
     App.state.isPublicRoom = slug === App.CONFIG.PUBLIC_ROOM_SLUG;
     App.state.items = [];
+    App.state.drawLayers = App.CONFIG.DEFAULT_DRAW_LAYERS.map((l) => ({ ...l }));
+    App.state.activeDrawLayerId = 'layer_1';
     App.state.activityFeed = [];
     App.history?.clear();
 
@@ -133,7 +135,7 @@ App.backend = (function () {
       .eq('room_slug', slug)
       .order('created_at', { ascending: true });
 
-    const items = (rows || []).map((r) => ({
+    const allRows = (rows || []).map((r) => ({
       ...r.data,
       id: r.id,
       type: r.data?.actualType || r.type,
@@ -142,8 +144,19 @@ App.backend = (function () {
       updatedAt: r.data?.updatedAt || r.updated_at,
       updatedBy: r.data?.updatedBy || r.author,
     }));
+
+    const layerCfg = allRows.find((i) => i.type === 'layer_config' && Array.isArray(i.layers) && i.layers.length);
+    if (layerCfg) {
+      App.state.drawLayers = layerCfg.layers;
+      if (!App.state.drawLayers.some((l) => l.id === App.state.activeDrawLayerId)) {
+        App.state.activeDrawLayerId = App.state.drawLayers[0].id;
+      }
+    }
+
+    const items = allRows.filter((i) => i.type !== 'layer_config');
     App.state.items = items;
     App.canvas.loadItems(items);
+    App.ui.renderSubpanel();
 
     // Subscribe Realtime (DB Changes + Broadcast Cursor + Presence)
     activeChannel = sb.channel(`chaos-room:${slug}`, {
@@ -166,6 +179,16 @@ App.backend = (function () {
               updatedAt: row.data?.updatedAt || row.updated_at,
               updatedBy: row.data?.updatedBy || row.author,
             };
+            if (item.type === 'layer_config' && Array.isArray(item.layers) && item.layers.length) {
+              App.state.drawLayers = item.layers;
+              if (!App.state.drawLayers.some((l) => l.id === App.state.activeDrawLayerId)) {
+                App.state.activeDrawLayerId = App.state.drawLayers[0].id;
+              }
+              App.canvas.syncDrawLayers();
+              App.ui.renderLayersPanel();
+              App.ui.renderSubpanel();
+              return;
+            }
             syncStateItem(item);
             App.canvas.applyRemoteUpsert(item);
             App.inspector.refreshDbView();
@@ -275,13 +298,25 @@ App.backend = (function () {
     App.state.maxUsers = meta.max_users || 15;
     App.state.expiresAt = meta.expires_at;
 
-    let items = [];
+    let rawItems = [];
     try {
-      items = JSON.parse(localStorage.getItem(getLocalItemsKey(slug)) || '[]');
+      rawItems = JSON.parse(localStorage.getItem(getLocalItemsKey(slug)) || '[]');
     } catch (e) {}
 
+    try {
+      const savedLayers = JSON.parse(localStorage.getItem(`chaos_room_layers_${slug}`) || 'null');
+      if (Array.isArray(savedLayers) && savedLayers.length) {
+        App.state.drawLayers = savedLayers;
+        if (!App.state.drawLayers.some((l) => l.id === App.state.activeDrawLayerId)) {
+          App.state.activeDrawLayerId = App.state.drawLayers[0].id;
+        }
+      }
+    } catch (e) {}
+
+    const items = rawItems.filter((i) => i.type !== 'layer_config');
     App.state.items = items;
     App.canvas.loadItems(items);
+    App.ui.renderSubpanel();
 
     // Presence สำหรับแท็บปัจจุบัน
     App.state.onlineUsers[App.state.sessionId] = {
@@ -310,6 +345,16 @@ App.backend = (function () {
           App.inspector.refreshDbView();
           if (removed) {
             App.inspector.recordActivity('REMOTE_DELETE', removed, msg.actor || 'แท็บอื่น');
+          }
+        } else if (msg.type === 'layers_update') {
+          if (Array.isArray(msg.layers) && msg.layers.length) {
+            App.state.drawLayers = msg.layers;
+            if (!App.state.drawLayers.some((l) => l.id === App.state.activeDrawLayerId)) {
+              App.state.activeDrawLayerId = App.state.drawLayers[0].id;
+            }
+            App.canvas.syncDrawLayers();
+            App.ui.renderLayersPanel();
+            App.ui.renderSubpanel();
           }
         } else if (msg.type === 'room_clear') {
           App.state.items = [];
@@ -378,7 +423,31 @@ App.backend = (function () {
     App.presence.updateOnlineCount();
   }
 
+  async function saveLayerConfig() {
+    if (App.state.isLocked) return;
+    const layers = App.state.drawLayers;
+    if (App.state.backendMode === 'supabase' && sb) {
+      await saveItem(
+        {
+          id: `layers_${App.state.roomSlug}`,
+          type: 'layer_config',
+          author: App.state.nickname,
+          layers,
+        },
+        'UPDATE_LAYERS'
+      );
+      // เอา layer_config ออกจาก App.state.items เพื่อไม่ให้นับปนกับวัตถุบนบอร์ด
+      App.state.items = App.state.items.filter((i) => i.type !== 'layer_config');
+      App.inspector.refreshDbView();
+    } else {
+      localStorage.setItem(`chaos_room_layers_${App.state.roomSlug}`, JSON.stringify(layers));
+      bc?.postMessage({ type: 'layers_update', sender: App.state.sessionId, layers });
+      App.inspector.logEvent('UPDATE_LAYERS', { count: layers.length });
+    }
+  }
+
   function syncStateItem(item) {
+    if (item.type === 'layer_config') return;
     const idx = App.state.items.findIndex((i) => i.id === item.id);
     if (idx >= 0) {
       App.state.items[idx] = item;
@@ -460,7 +529,11 @@ App.backend = (function () {
     App.state.items = [];
 
     if (App.state.backendMode === 'supabase' && sb) {
-      await sb.from('canvas_items').delete().eq('room_slug', App.state.roomSlug);
+      await sb
+        .from('canvas_items')
+        .delete()
+        .eq('room_slug', App.state.roomSlug)
+        .neq('id', `layers_${App.state.roomSlug}`);
     } else {
       localStorage.setItem(getLocalItemsKey(App.state.roomSlug), JSON.stringify([]));
       bc?.postMessage({ type: 'room_clear', sender: App.state.sessionId, actor: App.state.nickname });
@@ -568,6 +641,7 @@ App.backend = (function () {
     init,
     joinRoom,
     saveItem,
+    saveLayerConfig,
     deleteItem,
     clearRoom,
     upgradeVip,

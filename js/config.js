@@ -10,8 +10,28 @@ App.CONFIG = {
 
   // สีปากกาวาดเส้นและขนาดยางลบ
   DRAW_COLORS: ['#ef4444', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#18181b', '#ffffff'],
-  DRAW_SIZES: [3, 6, 12, 20],
-  ERASER_SIZES: [12, 24, 40, 64],
+  DRAW_SIZES: [2, 6, 12, 24],
+  ERASER_SIZES: [12, 24, 48, 96],
+
+  // หัวแปรงวาดรูป
+  BRUSH_HEADS: [
+    { id: 'pen',    icon: '🖊️', label: 'ปากกา' },
+    { id: 'marker', icon: '🖍️', label: 'ไฮไลท์' },
+    { id: 'neon',   icon: '✨', label: 'นีออน' },
+    { id: 'spray',  icon: '💨', label: 'สเปรย์' },
+  ],
+
+  // รูปแบบลายเส้น
+  LINE_STYLES: [
+    { id: 'solid',   icon: '━━', label: 'เส้นทึบ' },
+    { id: 'dashed',  icon: '╌╌', label: 'เส้นประ' },
+    { id: 'dotted',  icon: '•••', label: 'เส้นจุด' },
+    { id: 'dashdot', icon: '━•━', label: 'ประสลับจุด' },
+  ],
+
+  DEFAULT_DRAW_LAYERS: [
+    { id: 'layer_1', name: 'Layer 1', visible: true, opacity: 1 },
+  ],
 
   // สีกระดาษโพสต์อิท
   NOTE_COLORS: [

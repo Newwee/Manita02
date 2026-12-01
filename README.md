@@ -6,12 +6,12 @@ Real-time collaborative infinite whiteboard — no login, no password, direct ro
 
 - `index.html` — Application shell
 - `styles/main.css` — Canvas grid & animations
-- `js/config.js` — Colors, brush sizes, meme stickers, chaos modes
-- `js/state.js` — Client state & session persistence
+- `js/config.js` — Colors, brush heads (`pen`, `marker`, `neon`, `spray`), line styles (`solid`, `dashed`, `dotted`, `dashdot`), meme stickers, chaos modes
+- `js/state.js` — Client state, active layer, brush settings & session persistence
 - `js/audio.js` — Web Audio API sound effects (pop, erase, splat, airhorn, success)
 - `js/colorwheel.js` — Circular HSV/RGB color wheel picker popover
 - `js/backend.js` — Supabase Realtime + Postgres sync (with automatic `localStorage` + `BroadcastChannel` multi-tab fallback)
-- `js/canvas.js` — Konva canvas, sticky notes, freehand drawing, eraser, stickers, chaos effects, zoom/pan, pinch-to-zoom, PNG export
+- `js/canvas.js` — Konva multi-layer canvas, brush heads/line styles, spray tool, brush/object eraser, sticky notes, stickers, chaos effects, zoom/pan, pinch-to-zoom, PNG export
 - `js/presence.js` — Real-time user cursors, online counter, and 24h room expiration countdown
 - `js/inspector.js` — Live Event Stream, Database State & Room Activity timeline ("ใครทำอะไร")
 - `js/history.js` — Undo / Redo command stack (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`)

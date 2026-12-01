@@ -76,6 +76,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   document.getElementById('activity-modal-close').addEventListener('click', () => App.ui.closeModal('activity-modal'));
 
+  // Layers Popover controls
+  document.getElementById('add-layer-btn').addEventListener('click', App.canvas.addDrawLayer);
+  document.getElementById('layers-close-btn').addEventListener('click', App.ui.closeLayersPanel);
+  const layersPopover = document.getElementById('layers-popover');
+  layersPopover.addEventListener('pointerdown', (e) => e.stopPropagation());
+  layersPopover.addEventListener('click', (e) => e.stopPropagation());
+
   // ปิด Modal เมื่อคลิกพื้นหลังดำ
   ['note-editor-modal', 'room-switcher-modal', 'nickname-modal', 'shop-modal', 'activity-modal'].forEach((id) => {
     document.getElementById(id).addEventListener('click', (e) => {
@@ -105,14 +112,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (wheel && !wheel.contains(e.target)) {
       App.colorWheel.close();
     }
+    const layersPop = document.getElementById('layers-popover');
+    if (layersPop && !layersPop.contains(e.target)) {
+      App.ui.closeLayersPanel();
+    }
   });
   window.addEventListener('resize', () => {
     App.contextMenu.hide();
     App.colorWheel.close();
+    App.ui.closeLayersPanel();
   });
   window.addEventListener('blur', () => {
     App.contextMenu.hide();
     App.colorWheel.close();
+    App.ui.closeLayersPanel();
   });
   document.getElementById('context-menu').addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -125,6 +138,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (e.key === 'Escape') {
       App.contextMenu.hide();
       App.colorWheel.close();
+      App.ui.closeLayersPanel();
       App.ui.closeNoteEditor();
       ['room-switcher-modal', 'nickname-modal', 'shop-modal', 'activity-modal'].forEach((id) => App.ui.closeModal(id));
       if (!isTyping) App.ui.setTool('select');

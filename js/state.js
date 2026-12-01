@@ -30,6 +30,10 @@ window.App = window.App || {};
     tool: 'select', // 'select' | 'draw' | 'eraser' | 'note' | 'sticker' | 'chaos'
     drawColor: App.CONFIG.DRAW_COLORS[0],
     drawSize: 6,
+    brushHead: 'pen',    // 'pen' | 'marker' | 'neon' | 'spray'
+    lineStyle: 'solid',  // 'solid' | 'dashed' | 'dotted' | 'dashdot'
+    drawLayers: App.CONFIG.DEFAULT_DRAW_LAYERS.map((l) => ({ ...l })),
+    activeDrawLayerId: 'layer_1',
     eraserMode: 'brush', // 'brush' (ลบตามวง) | 'object' (ลบทั้งชิ้น)
     eraserSize: 24,
     noteColor: App.CONFIG.NOTE_COLORS[0].note,

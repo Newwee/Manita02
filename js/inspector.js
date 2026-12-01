@@ -22,6 +22,7 @@ App.inspector = (function () {
     CUT_ITEM:           { icon: '✂️', label: 'ตัดวัตถุ' },
     ERASE_BRUSH:        { icon: '🧽', label: 'ลบตามวงยางลบ' },
     ERASE_ITEM:         { icon: '🧽', label: 'ลบทั้งชิ้น' },
+    UPDATE_LAYERS:      { icon: '🗂️', label: 'อัปเดต Layer วาดรูป' },
     DELETE_ITEM:        { icon: '🗑️', label: 'ลบวัตถุ' },
     REMOTE_DELETE:      { icon: '🗑️', label: 'ลบวัตถุ' },
     UNDO_ADD:           { icon: '↩️', label: 'เลิกทำการเพิ่ม' },

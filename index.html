@@ -143,7 +143,7 @@
 
   <!-- 3. Sub-Menu Popover เหนือ Quick Type Bar -->
   <div id="tool-subpanel" class="fixed bottom-36 inset-x-0 z-30 pointer-events-none flex justify-center px-3 hidden animate-pop">
-    <div id="tool-subpanel-content" class="pointer-events-auto max-w-full bg-white/95 dark:bg-zinc-900/95 backdrop-blur-xl border border-zinc-200 dark:border-zinc-800 shadow-xl rounded-2xl p-2 flex items-center gap-2 overflow-x-auto no-scrollbar"></div>
+    <div id="tool-subpanel-content" class="pointer-events-auto max-w-full bg-white/95 dark:bg-zinc-900/95 backdrop-blur-xl border border-zinc-200 dark:border-zinc-800 shadow-xl rounded-2xl p-2 flex flex-col gap-1.5 overflow-x-auto no-scrollbar"></div>
   </div>
 
   <!-- 3.5 Quick Type Bar -->
@@ -241,6 +241,24 @@
       <div id="rgb-wheel-preview" class="w-7 h-7 rounded-full border border-zinc-300 dark:border-zinc-600 shrink-0 shadow-sm"></div>
       <input id="rgb-wheel-hex" type="text" maxlength="7" value="#ef4444" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2.5 py-1 text-xs font-mono-code uppercase outline-none focus:ring-2 focus:ring-indigo-500" />
     </div>
+  </div>
+
+  <!-- Layers Manager Popover -->
+  <div id="layers-popover" class="hidden fixed z-50 w-72 rounded-3xl border border-zinc-200/90 dark:border-zinc-700/80 bg-white/95 dark:bg-zinc-900/95 p-3.5 shadow-2xl backdrop-blur-xl space-y-2.5 animate-pop">
+    <div class="flex items-center justify-between">
+      <div class="flex items-center gap-1.5">
+        <span class="text-sm">🗂️</span>
+        <span class="text-xs font-bold text-zinc-800 dark:text-zinc-100">Layers วาดรูป</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button id="add-layer-btn" type="button" class="px-2.5 py-1 rounded-xl text-[11px] font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition">
+          + เพิ่ม Layer
+        </button>
+        <button id="layers-close-btn" type="button" class="px-1.5 py-1 text-xs font-bold text-zinc-400 hover:text-zinc-700 dark:hover:text-white">✕</button>
+      </div>
+    </div>
+    <p class="text-[10px] text-zinc-500 dark:text-zinc-400">วาดและลบด้วยยางลบเฉพาะบน Layer ที่เลือกอยู่</p>
+    <div id="layers-list" class="max-h-60 overflow-y-auto space-y-1.5 pr-0.5"></div>
   </div>
 
   <!-- 5. Modal แก้ไขโพสต์อิท (Note Editor Modal) -->
