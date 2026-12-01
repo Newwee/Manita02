@@ -75,6 +75,7 @@ App.backend = (function () {
 
     App.state.roomSlug = slug;
     App.state.roomTitle = defaultTitle;
+    App.state.isPublicRoom = slug === App.CONFIG.PUBLIC_ROOM_SLUG;
     App.state.items = [];
     App.state.activityFeed = [];
     App.history?.clear();
@@ -85,6 +86,7 @@ App.backend = (function () {
       joinLocalRoom(slug, defaultTitle);
     }
 
+    App.ui.updateRoomHeader();
     computeLockState();
     App.presence.updateCountdownDisplay();
     App.inspector.logEvent('JOIN_ROOM', {
@@ -121,7 +123,6 @@ App.backend = (function () {
       App.state.isVip = !!room.is_vip;
       App.state.maxUsers = room.max_users || 15;
       App.state.expiresAt = room.expires_at;
-      document.getElementById('room-name-label').textContent = room.title;
     }
 
     // โหลดวัตถุบนกระดานจาก Postgres (ไม่มี seed ปลอม — ถ้าว่างคือว่างจริง)
@@ -215,7 +216,7 @@ App.backend = (function () {
       })
       .on('broadcast', { event: 'chaos_shake' }, ({ payload }) => {
         if (!payload || payload.sessionId === App.state.sessionId) return;
-        App.canvas.playChaosEffectOnly();
+        App.canvas.playAirhornEffect(payload.x, payload.y);
       })
       .on('presence', { event: 'sync' }, () => {
         const state = activeChannel.presenceState();
@@ -272,7 +273,6 @@ App.backend = (function () {
     App.state.isVip = !!meta.is_vip;
     App.state.maxUsers = meta.max_users || 15;
     App.state.expiresAt = meta.expires_at;
-    document.getElementById('room-name-label').textContent = meta.title;
 
     let items = [];
     try {
@@ -333,7 +333,7 @@ App.backend = (function () {
           App.presence.renderCursors();
           App.presence.updateOnlineCount();
         } else if (msg.type === 'chaos_shake') {
-          App.canvas.playChaosEffectOnly();
+          App.canvas.playAirhornEffect(msg.x, msg.y);
         } else if (msg.type === 'presence_ping') {
           App.state.onlineUsers[msg.sender] = {
             ...(App.state.onlineUsers[msg.sender] || {}),
@@ -516,15 +516,15 @@ App.backend = (function () {
     }
   }
 
-  function sendChaosShake() {
+  function sendChaosShake(x = 0, y = 0) {
     if (App.state.backendMode === 'supabase' && activeChannel) {
       activeChannel.send({
         type: 'broadcast',
         event: 'chaos_shake',
-        payload: { sessionId: App.state.sessionId },
+        payload: { sessionId: App.state.sessionId, x, y },
       });
     } else if (bc) {
-      bc.postMessage({ type: 'chaos_shake', sender: App.state.sessionId });
+      bc.postMessage({ type: 'chaos_shake', sender: App.state.sessionId, x, y });
     }
   }
 

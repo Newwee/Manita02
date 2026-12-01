@@ -1,36 +1,49 @@
 /**
- * canvas.js — กระดาน Konva แบบ Real-time (คลิกขวา, Undo/Redo, Copy/Paste, ซูม/แพน, Export PNG)
+ * canvas.js — กระดาน Konva แบบ Real-time (วาดเส้น, ยางลบ, โน้ต, สติกเกอร์, ป่วนบอร์ด, คลิกขวา, Undo/Redo)
  */
 window.App = window.App || {};
 
 App.canvas = (function () {
   let stage;
-  let layer;
+  let mainLayer;
+  let chaosLayer;
   let transformer;
+
   let isDrawing = false;
   let currentLine = null;
+
+  let isErasing = false;
+  let eraseBatch = [];
+  let erasedIdsInStroke = new Set();
+
   let lastDist = 0;
   let lastCenter = null;
 
   function init() {
     stage = new Konva.Stage({
-      container: 'konva-container',
+      container: 'canvas-container',
       width: window.innerWidth,
       height: window.innerHeight,
       draggable: true,
     });
 
-    layer = new Konva.Layer();
-    stage.add(layer);
+    mainLayer = new Konva.Layer();
+    chaosLayer = new Konva.Layer();
+    stage.add(mainLayer);
+    stage.add(chaosLayer);
 
     transformer = new Konva.Transformer({
-      anchorSize: 14,
-      anchorCornerRadius: 7,
-      borderStroke: '#4f46e5',
-      anchorStroke: '#4f46e5',
+      borderStroke: '#6366f1',
+      borderStrokeWidth: 2,
       anchorFill: '#ffffff',
+      anchorStroke: '#6366f1',
+      anchorStrokeWidth: 2,
+      anchorSize: 10,
+      anchorCornerRadius: 4,
+      rotateAnchorOffset: 24,
+      enabledAnchors: ['top-left', 'top-right', 'bottom-left', 'bottom-right'],
     });
-    layer.add(transformer);
+    mainLayer.add(transformer);
 
     window.addEventListener('resize', () => {
       stage.width(window.innerWidth);
@@ -39,6 +52,7 @@ App.canvas = (function () {
     });
 
     bindStageEvents();
+    updateZoomDisplay();
   }
 
   function clone(obj) {
@@ -46,9 +60,11 @@ App.canvas = (function () {
   }
 
   function getRelativePos() {
-    const transform = stage.getAbsoluteTransform().copy().invert();
-    const pos = stage.getPointerPosition();
-    return pos ? transform.point(pos) : null;
+    const pointer = stage.getPointerPosition();
+    if (!pointer) return null;
+    const transform = stage.getAbsoluteTransform().copy();
+    transform.invert();
+    return transform.point(pointer);
   }
 
   function worldToScreen(x, y) {
@@ -60,12 +76,29 @@ App.canvas = (function () {
     return stage ? Math.round(stage.scaleX() * 100) : 100;
   }
 
+  function updateZoomDisplay() {
+    const el = document.getElementById('zoom-reset-btn');
+    if (el) el.textContent = `${getZoomPercent()}%`;
+  }
+
   function resetViewport() {
     if (!stage) return;
-    stage.scale({ x: 1, y: 1 });
-    stage.position({ x: 0, y: 0 });
-    layer.batchDraw();
-    App.presence.renderCursors();
+    stage.to({
+      x: 0,
+      y: 0,
+      scaleX: 1,
+      scaleY: 1,
+      duration: 0.22,
+      easing: Konva.Easings.EaseOut,
+      onUpdate: () => {
+        updateZoomDisplay();
+        App.presence.renderCursors();
+      },
+      onFinish: () => {
+        updateZoomDisplay();
+        App.presence.renderCursors();
+      },
+    });
     App.ui.showToast('🔍 รีเซ็ตมุมมองเป็น 100% แล้ว');
   }
 
@@ -80,13 +113,67 @@ App.canvas = (function () {
   function resolveItemNodeFromTarget(target) {
     if (!target || target === stage) return null;
     let node = target;
-    while (node && node.getParent && node.getParent() !== layer) {
+    while (node && node.getParent && node.getParent() !== mainLayer) {
       node = node.getParent();
     }
     if (!node || node === transformer) {
       return transformer.nodes()[0] || null;
     }
     return node.id() ? node : null;
+  }
+
+  function setSelectedItem(id) {
+    App.state.selectedItemId = id || null;
+    if (!id) {
+      transformer.nodes([]);
+      App.ui.updateDeleteBtn(false);
+      mainLayer.batchDraw();
+      App.ui.renderSubpanel();
+      return;
+    }
+    const node = mainLayer.findOne('#' + id);
+    const item = getItemById(id);
+    if (node && item && !item.locked && !App.state.isLocked) {
+      transformer.nodes([node]);
+      App.ui.updateDeleteBtn(true);
+    } else {
+      transformer.nodes([]);
+      App.ui.updateDeleteBtn(false);
+    }
+    mainLayer.batchDraw();
+    App.ui.renderSubpanel();
+  }
+
+  function eraseAtPointer() {
+    if (App.state.isLocked) return;
+    const pointer = stage.getPointerPosition();
+    if (!pointer) return;
+    const hit = stage.getIntersection(pointer);
+    const node = resolveItemNodeFromTarget(hit);
+    if (!node) return;
+
+    const id = node.id();
+    if (!id || erasedIdsInStroke.has(id)) return;
+    const item = getItemById(id);
+    if (!item) return;
+
+    if (App.state.eraserMode === 'stroke' && item.type !== 'stroke') return;
+
+    if (item.locked) {
+      erasedIdsInStroke.add(id);
+      App.ui.showToast('🔒 โน้ตนี้ถูกปักหมุด VIP ไว้ ลบไม่ได้');
+      return;
+    }
+
+    erasedIdsInStroke.add(id);
+    eraseBatch.push(clone(item));
+    if (App.state.selectedItemId === id) {
+      setSelectedItem(null);
+    }
+    node.destroy();
+    mainLayer.batchDraw();
+    App.audio.playErase();
+    App.backend.deleteItem(id, 'ERASE_ITEM');
   }
 
   function bindStageEvents() {
@@ -100,14 +187,27 @@ App.canvas = (function () {
         document.activeElement.blur();
       }
       isDrawing = false;
+      isErasing = false;
 
       const worldPos = getRelativePos();
-      const targetNode = resolveItemNodeFromTarget(e.target);
-      const itemId = targetNode ? targetNode.id() : null;
+      let targetNode = resolveItemNodeFromTarget(e.target);
+      if (!targetNode && stage.getPointerPosition()) {
+        // หากอยู่โหมดวาด/ยางลบ ให้ลองตรวจจาก intersection เผื่อคลิกขวาโดนวัตถุ
+        const prevStates = [];
+        mainLayer.getChildren((n) => n !== transformer).forEach((n) => {
+          if (!n.listening()) {
+            prevStates.push(n);
+            n.listening(true);
+          }
+        });
+        const hit = stage.getIntersection(stage.getPointerPosition());
+        targetNode = resolveItemNodeFromTarget(hit);
+        prevStates.forEach((n) => n.listening(false));
+      }
 
-      if (targetNode && !App.state.isLocked && App.state.tool === 'select') {
-        transformer.nodes([targetNode]);
-        App.ui.updateDeleteBtn(true);
+      const itemId = targetNode ? targetNode.id() : null;
+      if (itemId && !App.state.isLocked && App.state.tool === 'select') {
+        setSelectedItem(itemId);
       }
 
       App.contextMenu?.open({
@@ -124,17 +224,16 @@ App.canvas = (function () {
         document.activeElement.blur();
       }
 
-      // ไม่ให้คลิกขวาเริ่มวาดหรือเปิด modal วางโน้ต
       if (e.evt.button === 2) return;
-
-      if (e.target === stage) {
-        transformer.nodes([]);
-        App.ui.updateDeleteBtn(false);
-      }
 
       if (e.evt.touches && e.evt.touches.length > 1) {
         isDrawing = false;
+        isErasing = false;
         return;
+      }
+
+      if (e.target === stage) {
+        setSelectedItem(null);
       }
 
       if (App.state.isLocked) return;
@@ -142,32 +241,36 @@ App.canvas = (function () {
       const pos = getRelativePos();
       if (!pos) return;
 
-      if (App.state.tool === 'note' && e.target === stage) {
-        App.ui.openTextModal({
-          title: '📝 แปะโน้ตตรงนี้',
-          placeholder: 'พิมพ์ข้อความที่อยากแปะ...',
-          initialValue: '',
-          confirmText: 'แปะโน้ต',
-          onConfirm: (txt) => {
-            createStickyNote(txt, pos.x - 85, pos.y - 75);
-          },
-        });
-        return;
-      }
-
-      if (App.state.tool === 'draw') {
+      const tool = App.state.tool;
+      if (tool === 'draw') {
         isDrawing = true;
         currentLine = new Konva.Line({
-          stroke: App.state.strokeColor,
-          strokeWidth: 4,
+          stroke: App.state.drawColor,
+          strokeWidth: App.state.drawSize,
           globalCompositeOperation: 'source-over',
           lineCap: 'round',
           lineJoin: 'round',
-          tension: 0.4,
+          tension: 0.45,
           points: [pos.x, pos.y],
           listening: false,
         });
-        layer.add(currentLine);
+        mainLayer.add(currentLine);
+      } else if (tool === 'eraser') {
+        isErasing = true;
+        eraseBatch = [];
+        erasedIdsInStroke = new Set();
+        eraseAtPointer();
+      } else if (tool === 'note' && e.target === stage) {
+        const item = createStickyNote('แตะ 2 ครั้งเพื่อพิมพ์...', pos.x - 95, pos.y - 80);
+        App.ui.setTool('select');
+        if (item) {
+          setSelectedItem(item.id);
+          App.ui.openNoteEditor(item.id);
+        }
+      } else if (tool === 'sticker' && e.target === stage) {
+        createSticker(App.state.selectedSticker, pos.x, pos.y);
+      } else if (tool === 'chaos') {
+        triggerChaos(pos.x, pos.y, App.state.selectedChaos);
       }
     });
 
@@ -191,7 +294,7 @@ App.canvas = (function () {
           y: (newCenter.y - stage.y()) / stage.scaleX(),
         };
 
-        const scale = Math.max(0.3, Math.min(3.5, stage.scaleX() * (dist / lastDist)));
+        const scale = Math.max(0.25, Math.min(3.5, stage.scaleX() * (dist / lastDist)));
         stage.scale({ x: scale, y: scale });
 
         const dx = newCenter.x - lastCenter.x;
@@ -203,6 +306,7 @@ App.canvas = (function () {
 
         lastDist = dist;
         lastCenter = newCenter;
+        updateZoomDisplay();
         App.presence.renderCursors();
         return;
       }
@@ -212,15 +316,34 @@ App.canvas = (function () {
         App.backend.sendCursor(pos.x, pos.y);
       }
 
+      if (isErasing && App.state.tool === 'eraser') {
+        eraseAtPointer();
+        return;
+      }
+
       if (!isDrawing || !currentLine || App.state.tool !== 'draw') return;
       if (!pos) return;
       currentLine.points(currentLine.points().concat([pos.x, pos.y]));
-      layer.batchDraw();
+      mainLayer.batchDraw();
     });
 
     stage.on('mouseup touchend', () => {
       lastDist = 0;
       lastCenter = null;
+
+      if (isErasing) {
+        isErasing = false;
+        if (eraseBatch.length > 0) {
+          App.history.push({
+            type: 'delete',
+            before: eraseBatch,
+            after: null,
+            label: `ยางลบ (${eraseBatch.length} ชิ้น)`,
+          });
+        }
+        eraseBatch = [];
+        erasedIdsInStroke = new Set();
+      }
 
       if (isDrawing && currentLine) {
         isDrawing = false;
@@ -239,8 +362,8 @@ App.canvas = (function () {
             updatedAt: now,
             lastAction: 'วาดเส้น',
             points: pts.map((v) => Math.round(v * 10) / 10),
-            strokeColor: App.state.strokeColor,
-            strokeWidth: 4,
+            strokeColor: App.state.drawColor,
+            strokeWidth: App.state.drawSize,
             x: 0,
             y: 0,
             rotation: 0,
@@ -251,7 +374,7 @@ App.canvas = (function () {
           App.history.push({ type: 'add', before: null, after: item, label: 'วาดเส้น' });
           App.backend.saveItem(item, 'COMMIT_STROKE');
         } else {
-          layer.batchDraw();
+          mainLayer.batchDraw();
         }
       }
     });
@@ -268,18 +391,76 @@ App.canvas = (function () {
         x: (pointer.x - stage.x()) / oldScale,
         y: (pointer.y - stage.y()) / oldScale,
       };
-      const newScale = Math.max(0.3, Math.min(3.5, e.evt.deltaY < 0 ? oldScale * scaleBy : oldScale / scaleBy));
+      const newScale = Math.max(0.25, Math.min(3.5, e.evt.deltaY < 0 ? oldScale * scaleBy : oldScale / scaleBy));
       stage.scale({ x: newScale, y: newScale });
       stage.position({
         x: pointer.x - mousePointTo.x * newScale,
         y: pointer.y - mousePointTo.y * newScale,
       });
+      updateZoomDisplay();
       App.presence.renderCursors();
     });
   }
 
-  function renderNoteNode(item) {
-    const canEdit = App.state.tool === 'select' && !App.state.isLocked;
+  function attachTransformListeners(node, itemId, actionLabel, actionCode) {
+    let beforeSnap = null;
+    const captureStart = () => {
+      const current = getItemById(itemId);
+      beforeSnap = current ? clone(current) : null;
+    };
+
+    const commitTransform = () => {
+      const current = getItemById(itemId);
+      if (!current) return;
+      const nextX = Math.round(node.x());
+      const nextY = Math.round(node.y());
+      const nextRot = Math.round(node.rotation() * 10) / 10;
+      const nextSX = Math.round(node.scaleX() * 100) / 100;
+      const nextSY = Math.round(node.scaleY() * 100) / 100;
+
+      if (
+        beforeSnap &&
+        beforeSnap.x === nextX &&
+        beforeSnap.y === nextY &&
+        beforeSnap.rotation === nextRot &&
+        beforeSnap.scaleX === nextSX &&
+        beforeSnap.scaleY === nextSY
+      ) {
+        beforeSnap = null;
+        return;
+      }
+
+      const updated = {
+        ...current,
+        x: nextX,
+        y: nextY,
+        rotation: nextRot,
+        scaleX: nextSX,
+        scaleY: nextSY,
+        updatedBy: App.state.nickname,
+        updatedAt: Date.now(),
+        lastAction: actionLabel,
+      };
+      if (beforeSnap) {
+        App.history.push({ type: 'update', before: beforeSnap, after: updated, label: actionLabel });
+        beforeSnap = null;
+      }
+      App.backend.saveItem(updated, actionCode);
+    };
+
+    node.on('dragstart', captureStart);
+    node.on('transformstart', captureStart);
+    node.on('dragend', commitTransform);
+    node.on('transformend', commitTransform);
+  }
+
+  function renderNoteNode(item, animate = false) {
+    const noteW = 190;
+    const noteH = 160;
+    const isSelect = App.state.tool === 'select';
+    const isEraser = App.state.tool === 'eraser';
+    const canDrag = isSelect && !App.state.isLocked && !item.locked;
+
     const group = new Konva.Group({
       id: item.id,
       x: item.x ?? 0,
@@ -287,121 +468,99 @@ App.canvas = (function () {
       rotation: item.rotation ?? 0,
       scaleX: item.scaleX ?? 1,
       scaleY: item.scaleY ?? 1,
-      draggable: canEdit,
-      listening: App.state.tool === 'select',
+      draggable: canDrag,
+      listening: isSelect || isEraser,
+      name: 'sticky-note',
     });
 
     const rect = new Konva.Rect({
       name: 'note-bg',
-      width: 170,
-      height: 155,
-      fill: item.bgColor || '#FEF08A',
-      cornerRadius: 10,
+      width: noteW,
+      height: noteH,
+      fill: item.bgColor || '#fef08a',
+      cornerRadius: 16,
       shadowColor: 'rgba(0,0,0,0.16)',
-      shadowBlur: 12,
-      shadowOffset: { x: 2, y: 5 },
+      shadowBlur: 14,
+      shadowOffset: { x: 0, y: 6 },
     });
 
     const bodyText = new Konva.Text({
       name: 'note-body',
       text: item.text || '',
       x: 14,
-      y: 14,
-      width: 142,
-      height: 105,
-      fontSize: 15,
-      fontFamily: 'IBM Plex Sans Thai',
+      y: 16,
+      width: noteW - 28,
+      height: noteH - 46,
+      fontSize: 14,
+      fontFamily: 'Prompt, Noto Sans Thai, sans-serif',
       fill: '#18181b',
-      wrap: 'word',
+      lineHeight: 1.45,
+      ellipsis: true,
     });
 
     const authorTag = new Konva.Text({
       name: 'note-author',
       text: `— ${item.author || 'ผู้มาเยือน'}`,
       x: 14,
-      y: 130,
-      width: 142,
+      y: noteH - 24,
+      width: noteW - 28,
       fontSize: 11,
-      fontFamily: 'IBM Plex Sans Thai',
-      fill: '#52525b',
+      fontFamily: 'Prompt, Noto Sans Thai, sans-serif',
+      fill: 'rgba(24,24,27,0.58)',
+      ellipsis: true,
     });
 
-    group.add(rect, bodyText, authorTag);
-    layer.add(group);
+    const pinIcon = new Konva.Text({
+      name: 'note-pin',
+      x: noteW - 28,
+      y: 8,
+      text: '📌',
+      fontSize: 16,
+      visible: !!item.locked,
+    });
+
+    group.add(rect, bodyText, authorTag, pinIcon);
+    mainLayer.add(group);
     transformer.moveToTop();
-    layer.draw();
+
+    if (animate) {
+      group.scale({ x: (item.scaleX ?? 1) * 0.72, y: (item.scaleY ?? 1) * 0.72 });
+      group.opacity(0);
+      group.to({
+        scaleX: item.scaleX ?? 1,
+        scaleY: item.scaleY ?? 1,
+        opacity: 1,
+        duration: 0.2,
+        easing: Konva.Easings.BackEaseOut,
+      });
+    } else {
+      mainLayer.batchDraw();
+    }
 
     group.on('click tap', (e) => {
       if (e.evt.button === 2) return;
       if (App.state.isLocked || App.state.tool !== 'select') return;
       e.cancelBubble = true;
-      transformer.nodes([group]);
-      App.ui.updateDeleteBtn(true);
+      setSelectedItem(item.id);
     });
 
-    group.on('dblclick dbltap', () => {
+    group.on('dblclick dbltap', (e) => {
       if (App.state.isLocked || App.state.tool !== 'select') return;
-      openEditNoteModal(item.id);
+      e.cancelBubble = true;
+      App.ui.openNoteEditor(item.id);
     });
 
-    let beforeSnap = null;
-    const captureStart = () => {
-      const current = App.state.items.find((i) => i.id === item.id);
-      beforeSnap = current ? clone(current) : null;
-    };
-
-    const commitTransform = () => {
-      const current = App.state.items.find((i) => i.id === item.id);
-      if (!current) return;
-      const nextX = Math.round(group.x());
-      const nextY = Math.round(group.y());
-      const nextRot = Math.round(group.rotation() * 10) / 10;
-      const nextSX = Math.round(group.scaleX() * 100) / 100;
-      const nextSY = Math.round(group.scaleY() * 100) / 100;
-
-      if (
-        beforeSnap &&
-        beforeSnap.x === nextX &&
-        beforeSnap.y === nextY &&
-        beforeSnap.rotation === nextRot &&
-        beforeSnap.scaleX === nextSX &&
-        beforeSnap.scaleY === nextSY
-      ) {
-        beforeSnap = null;
-        return;
-      }
-
-      const updated = {
-        ...current,
-        x: nextX,
-        y: nextY,
-        rotation: nextRot,
-        scaleX: nextSX,
-        scaleY: nextSY,
-        updatedBy: App.state.nickname,
-        updatedAt: Date.now(),
-        lastAction: 'ย้าย/ปรับขนาดโน้ต',
-      };
-      if (beforeSnap) {
-        App.history.push({ type: 'update', before: beforeSnap, after: updated, label: 'ย้าย/ปรับขนาดโน้ต' });
-        beforeSnap = null;
-      }
-      App.backend.saveItem(updated, 'COMMIT_MOVE');
-    };
-
-    group.on('dragstart', captureStart);
-    group.on('transformstart', captureStart);
-    group.on('dragend', commitTransform);
-    group.on('transformend', commitTransform);
+    attachTransformListeners(group, item.id, 'ย้าย/ปรับขนาดโน้ต', 'COMMIT_MOVE');
   }
 
   function renderStrokeNode(item) {
-    const canEdit = App.state.tool === 'select' && !App.state.isLocked;
+    const isSelect = App.state.tool === 'select';
+    const isEraser = App.state.tool === 'eraser';
     const line = new Konva.Line({
       id: item.id,
       points: item.points || [],
-      stroke: item.strokeColor || '#E11D48',
-      strokeWidth: item.strokeWidth || 4,
+      stroke: item.strokeColor || '#ef4444',
+      strokeWidth: item.strokeWidth || 6,
       x: item.x ?? 0,
       y: item.y ?? 0,
       rotation: item.rotation ?? 0,
@@ -409,105 +568,135 @@ App.canvas = (function () {
       scaleY: item.scaleY ?? 1,
       lineCap: 'round',
       lineJoin: 'round',
-      tension: 0.4,
+      tension: 0.45,
       hitStrokeWidth: 18,
-      draggable: canEdit,
-      listening: App.state.tool === 'select',
+      draggable: isSelect && !App.state.isLocked,
+      listening: isSelect || isEraser,
+      name: 'stroke-line',
     });
 
-    layer.add(line);
+    mainLayer.add(line);
     transformer.moveToTop();
-    layer.draw();
+    mainLayer.batchDraw();
 
     line.on('click tap', (e) => {
       if (e.evt.button === 2) return;
       if (App.state.isLocked || App.state.tool !== 'select') return;
       e.cancelBubble = true;
-      transformer.nodes([line]);
-      App.ui.updateDeleteBtn(true);
+      setSelectedItem(item.id);
     });
 
-    let beforeSnap = null;
-    const captureStart = () => {
-      const current = App.state.items.find((i) => i.id === item.id);
-      beforeSnap = current ? clone(current) : null;
-    };
-
-    const commitTransform = () => {
-      const current = App.state.items.find((i) => i.id === item.id);
-      if (!current) return;
-      const nextX = Math.round(line.x());
-      const nextY = Math.round(line.y());
-      const nextRot = Math.round(line.rotation() * 10) / 10;
-      const nextSX = Math.round(line.scaleX() * 100) / 100;
-      const nextSY = Math.round(line.scaleY() * 100) / 100;
-
-      if (
-        beforeSnap &&
-        beforeSnap.x === nextX &&
-        beforeSnap.y === nextY &&
-        beforeSnap.rotation === nextRot &&
-        beforeSnap.scaleX === nextSX &&
-        beforeSnap.scaleY === nextSY
-      ) {
-        beforeSnap = null;
-        return;
-      }
-
-      const updated = {
-        ...current,
-        x: nextX,
-        y: nextY,
-        rotation: nextRot,
-        scaleX: nextSX,
-        scaleY: nextSY,
-        updatedBy: App.state.nickname,
-        updatedAt: Date.now(),
-        lastAction: 'ย้าย/ปรับขนาดเส้น',
-      };
-      if (beforeSnap) {
-        App.history.push({ type: 'update', before: beforeSnap, after: updated, label: 'ย้าย/ปรับขนาดเส้น' });
-        beforeSnap = null;
-      }
-      App.backend.saveItem(updated, 'COMMIT_MOVE_STROKE');
-    };
-
-    line.on('dragstart', captureStart);
-    line.on('transformstart', captureStart);
-    line.on('dragend', commitTransform);
-    line.on('transformend', commitTransform);
+    attachTransformListeners(line, item.id, 'ย้าย/ปรับขนาดเส้น', 'COMMIT_MOVE_STROKE');
   }
 
-  function openEditNoteModal(id) {
-    if (App.state.isLocked) {
-      App.ui.showToast('🔒 ห้องหมดเวลาแล้ว');
-      return;
-    }
-    const current = getItemById(id);
-    const node = layer.findOne('#' + id);
-    if (!current || !node) return;
-    const bodyText = node.findOne('.note-body');
-
-    App.ui.openTextModal({
-      title: '✏️ แก้ไขข้อความบนโพสต์อิท',
-      placeholder: 'พิมพ์ข้อความใหม่...',
-      initialValue: bodyText ? bodyText.text() : current.text,
-      confirmText: 'บันทึก',
-      onConfirm: (nextText) => {
-        const beforeSnap = clone(current);
-        if (bodyText) bodyText.text(nextText);
-        layer.draw();
-        const updated = {
-          ...current,
-          text: nextText,
-          updatedBy: App.state.nickname,
-          updatedAt: Date.now(),
-          lastAction: 'แก้ไขข้อความ',
-        };
-        App.history.push({ type: 'update', before: beforeSnap, after: updated, label: 'แก้ไขข้อความโน้ต' });
-        App.backend.saveItem(updated, 'UPDATE_NOTE');
-      },
+  function renderStickerNode(item, animate = false) {
+    const isSelect = App.state.tool === 'select';
+    const isEraser = App.state.tool === 'eraser';
+    const sticker = new Konva.Text({
+      id: item.id,
+      x: item.x ?? 0,
+      y: item.y ?? 0,
+      text: item.emoji || '🔥',
+      fontSize: item.fontSize || 54,
+      rotation: item.rotation ?? 0,
+      scaleX: item.scaleX ?? 1,
+      scaleY: item.scaleY ?? 1,
+      draggable: isSelect && !App.state.isLocked,
+      listening: isSelect || isEraser,
+      shadowColor: 'rgba(0,0,0,0.2)',
+      shadowBlur: 8,
+      shadowOffset: { x: 0, y: 4 },
+      name: 'meme-sticker',
     });
+
+    mainLayer.add(sticker);
+    transformer.moveToTop();
+
+    if (animate) {
+      sticker.scale({ x: 0.5, y: 0.5 });
+      sticker.to({
+        scaleX: item.scaleX ?? 1,
+        scaleY: item.scaleY ?? 1,
+        duration: 0.22,
+        easing: Konva.Easings.BackEaseOut,
+      });
+    } else {
+      mainLayer.batchDraw();
+    }
+
+    sticker.on('click tap', (e) => {
+      if (e.evt.button === 2) return;
+      if (App.state.isLocked || App.state.tool !== 'select') return;
+      e.cancelBubble = true;
+      setSelectedItem(item.id);
+    });
+
+    attachTransformListeners(sticker, item.id, 'ย้าย/ปรับขนาดสติกเกอร์', 'COMMIT_MOVE');
+  }
+
+  function renderChaosNode(item, animate = false) {
+    const isSelect = App.state.tool === 'select';
+    const isEraser = App.state.tool === 'eraser';
+    const group = new Konva.Group({
+      id: item.id,
+      x: item.x ?? 0,
+      y: item.y ?? 0,
+      rotation: item.rotation ?? 0,
+      scaleX: item.scaleX ?? 1,
+      scaleY: item.scaleY ?? 1,
+      draggable: isSelect && !App.state.isLocked,
+      listening: isSelect || isEraser,
+      name: 'chaos-item',
+    });
+
+    if (item.chaosType === 'egg') {
+      const lobes = item.lobes || [];
+      lobes.forEach((l) => {
+        group.add(new Konva.Circle({ x: l.dx, y: l.dy, radius: l.r, fill: '#fefce8', opacity: 0.94 }));
+      });
+      group.add(new Konva.Circle({ x: 0, y: 0, radius: 22, fill: '#fefce8' }));
+      group.add(
+        new Konva.Circle({
+          x: 2,
+          y: -2,
+          radius: 13,
+          fill: '#f59e0b',
+          shadowColor: 'rgba(217,119,6,0.5)',
+          shadowBlur: 6,
+        })
+      );
+      group.add(new Konva.Circle({ x: -3, y: -6, radius: 3.5, fill: '#fef3c7', opacity: 0.85 }));
+    } else {
+      const color = item.color || '#ef4444';
+      group.add(new Konva.Circle({ x: 0, y: 0, radius: item.centerRadius || 26, fill: color, opacity: 0.88 }));
+      (item.dots || []).forEach((d) => {
+        group.add(new Konva.Circle({ x: d.dx, y: d.dy, radius: d.r, fill: color, opacity: 0.85 }));
+      });
+    }
+
+    mainLayer.add(group);
+    transformer.moveToTop();
+
+    if (animate) {
+      group.scale({ x: 0.25, y: 0.25 });
+      group.to({
+        scaleX: item.scaleX ?? 1,
+        scaleY: item.scaleY ?? 1,
+        duration: 0.18,
+        easing: Konva.Easings.BackEaseOut,
+      });
+    } else {
+      mainLayer.batchDraw();
+    }
+
+    group.on('click tap', (e) => {
+      if (e.evt.button === 2) return;
+      if (App.state.isLocked || App.state.tool !== 'select') return;
+      e.cancelBubble = true;
+      setSelectedItem(item.id);
+    });
+
+    attachTransformListeners(group, item.id, 'ย้ายไอเทมป่วน', 'COMMIT_MOVE');
   }
 
   function createStickyNote(
@@ -520,12 +709,12 @@ App.canvas = (function () {
   ) {
     if (App.state.isLocked) {
       App.ui.showToast('🔒 ห้องหมดเวลาแล้ว ไม่สามารถเพิ่มโน้ตได้');
-      return;
+      return null;
     }
     const now = Date.now();
     const id = 'note_' + now + '_' + Math.random().toString(36).substring(2, 6);
-    const posX = x ?? Math.round((window.innerWidth / 2 - 85 + (Math.random() - 0.5) * 140 - stage.x()) / stage.scaleX());
-    const posY = y ?? Math.round((window.innerHeight / 2 - 85 + (Math.random() - 0.5) * 140 - stage.y()) / stage.scaleY());
+    const posX = x ?? Math.round((window.innerWidth / 2 - 95 + (Math.random() - 0.5) * 160 - stage.x()) / stage.scaleX());
+    const posY = y ?? Math.round((window.innerHeight / 2 - 80 + (Math.random() - 0.5) * 140 - stage.y()) / stage.scaleY());
 
     const item = {
       id,
@@ -537,51 +726,215 @@ App.canvas = (function () {
       updatedAt: now,
       lastAction: actionLabel,
       bgColor,
+      locked: false,
       x: posX,
       y: posY,
-      rotation: Math.round((Math.random() - 0.5) * 80) / 10,
+      rotation: Math.round((Math.random() - 0.5) * 60) / 10,
       scaleX: 1,
       scaleY: 1,
     };
 
-    renderNoteNode(item);
+    renderNoteNode(item, true);
+    App.audio.playPop();
     App.history.push({ type: 'add', before: null, after: item, label: actionLabel });
     App.backend.saveItem(item, 'ADD_NOTE');
+    return item;
+  }
+
+  function createSticker(emoji = App.state.selectedSticker, worldX, worldY) {
+    if (App.state.isLocked) {
+      App.ui.showToast('🔒 ห้องหมดเวลาแล้ว');
+      return null;
+    }
+    const now = Date.now();
+    const id = 'sticker_' + now + '_' + Math.random().toString(36).substring(2, 6);
+    const posX = worldX != null
+      ? Math.round(worldX - 28)
+      : Math.round((window.innerWidth / 2 - 28 + (Math.random() - 0.5) * 160 - stage.x()) / stage.scaleX());
+    const posY = worldY != null
+      ? Math.round(worldY - 28)
+      : Math.round((window.innerHeight / 2 - 28 + (Math.random() - 0.5) * 140 - stage.y()) / stage.scaleY());
+
+    const item = {
+      id,
+      type: 'sticker',
+      emoji,
+      fontSize: 54,
+      author: App.state.nickname,
+      updatedBy: App.state.nickname,
+      createdAt: now,
+      updatedAt: now,
+      lastAction: 'แปะสติกเกอร์',
+      x: posX,
+      y: posY,
+      rotation: 0,
+      scaleX: 1,
+      scaleY: 1,
+    };
+
+    renderStickerNode(item, true);
+    App.audio.playPop();
+    App.history.push({ type: 'add', before: null, after: item, label: `แปะสติกเกอร์ ${emoji}` });
+    App.backend.saveItem(item, 'ADD_STICKER');
+    return item;
+  }
+
+  function playAirhornEffect(x, y) {
+    App.audio.playAirhorn();
+    const wrapper = document.getElementById('canvas-wrapper');
+    if (wrapper) {
+      wrapper.classList.remove('animate-shake');
+      void wrapper.offsetWidth;
+      wrapper.classList.add('animate-shake');
+    }
+
+    const cx = x ?? (window.innerWidth / 2 - stage.x()) / stage.scaleX();
+    const cy = y ?? (window.innerHeight / 2 - stage.y()) / stage.scaleY();
+
+    [0, 0.12].forEach((delay) => {
+      setTimeout(() => {
+        const ring = new Konva.Circle({
+          x: cx,
+          y: cy,
+          radius: 16,
+          stroke: '#f59e0b',
+          strokeWidth: 6,
+          opacity: 0.9,
+          listening: false,
+        });
+        chaosLayer.add(ring);
+        ring.to({
+          radius: 190,
+          strokeWidth: 1,
+          opacity: 0,
+          duration: 0.65,
+          easing: Konva.Easings.EaseOut,
+          onFinish: () => ring.destroy(),
+        });
+      }, delay * 1000);
+    });
+  }
+
+  function triggerChaos(worldX, worldY, mode = App.state.selectedChaos) {
+    if (App.state.isLocked) {
+      App.ui.showToast('🔒 ห้องหมดเวลาแล้ว');
+      return;
+    }
+
+    const cx = worldX != null
+      ? Math.round(worldX)
+      : Math.round((window.innerWidth / 2 + (Math.random() - 0.5) * 180 - stage.x()) / stage.scaleX());
+    const cy = worldY != null
+      ? Math.round(worldY)
+      : Math.round((window.innerHeight / 2 + (Math.random() - 0.5) * 140 - stage.y()) / stage.scaleY());
+
+    if (mode === 'airhorn') {
+      playAirhornEffect(cx, cy);
+      App.backend.sendChaosShake(cx, cy);
+      App.ui.showToast('📢 ปู๊นนนน! กดแตรลมป่วนทั้งห้อง');
+      return;
+    }
+
+    const now = Date.now();
+    const id = 'chaos_' + now + '_' + Math.random().toString(36).substring(2, 6);
+    let item;
+
+    if (mode === 'egg') {
+      App.audio.playSplat();
+      const lobes = [];
+      for (let i = 0; i < 6; i++) {
+        const angle = (Math.PI * 2 * i) / 6 + Math.random() * 0.4;
+        const dist = 12 + Math.random() * 14;
+        lobes.push({
+          dx: Math.round(Math.cos(angle) * dist),
+          dy: Math.round(Math.sin(angle) * dist),
+          r: Math.round(14 + Math.random() * 12),
+        });
+      }
+      item = {
+        id,
+        type: 'chaos',
+        chaosType: 'egg',
+        lobes,
+        author: App.state.nickname,
+        updatedBy: App.state.nickname,
+        createdAt: now,
+        updatedAt: now,
+        lastAction: 'ปาไข่',
+        x: cx,
+        y: cy,
+        rotation: 0,
+        scaleX: 1,
+        scaleY: 1,
+      };
+    } else {
+      App.audio.playSplat();
+      const colors = App.CONFIG.SPLAT_COLORS;
+      const color = colors[Math.floor(Math.random() * colors.length)];
+      const dots = [];
+      for (let i = 0; i < 12; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const dist = 18 + Math.random() * 44;
+        dots.push({
+          dx: Math.round(Math.cos(angle) * dist),
+          dy: Math.round(Math.sin(angle) * dist),
+          r: Math.round(3 + Math.random() * 9),
+        });
+      }
+      item = {
+        id,
+        type: 'chaos',
+        chaosType: 'splat',
+        color,
+        centerRadius: Math.round(22 + Math.random() * 10),
+        dots,
+        author: App.state.nickname,
+        updatedBy: App.state.nickname,
+        createdAt: now,
+        updatedAt: now,
+        lastAction: 'สาดสี',
+        x: cx,
+        y: cy,
+        rotation: 0,
+        scaleX: 1,
+        scaleY: 1,
+      };
+    }
+
+    renderChaosNode(item, true);
+    App.history.push({ type: 'add', before: null, after: item, label: item.lastAction });
+    App.backend.saveItem(item, 'ADD_CHAOS');
+  }
+
+  function renderNodeByType(item) {
+    if (item.type === 'note') renderNoteNode(item);
+    else if (item.type === 'stroke') renderStrokeNode(item);
+    else if (item.type === 'sticker') renderStickerNode(item);
+    else if (item.type === 'chaos') renderChaosNode(item);
   }
 
   function loadItems(items) {
-    transformer.nodes([]);
-    App.ui.updateDeleteBtn(false);
-    layer.getChildren((node) => node !== transformer).forEach((node) => node.destroy());
-
-    (items || []).forEach((item) => {
-      if (item.type === 'note') {
-        renderNoteNode(item);
-      } else if (item.type === 'stroke') {
-        renderStrokeNode(item);
-      }
-    });
-    layer.draw();
+    setSelectedItem(null);
+    mainLayer.getChildren((node) => node !== transformer).forEach((node) => node.destroy());
+    (items || []).forEach((item) => renderNodeByType(item));
+    mainLayer.draw();
   }
 
   function applyLocalSnapshot(item) {
-    const existing = layer.findOne('#' + item.id);
+    const existing = mainLayer.findOne('#' + item.id);
     if (!existing) {
-      if (item.type === 'note') renderNoteNode(item);
-      else if (item.type === 'stroke') renderStrokeNode(item);
+      renderNodeByType(item);
       return;
     }
     applyRemoteUpsert(item);
   }
 
   function applyRemoteUpsert(item) {
-    const existing = layer.findOne('#' + item.id);
+    const existing = mainLayer.findOne('#' + item.id);
     if (!existing) {
-      if (item.type === 'note') renderNoteNode(item);
-      else if (item.type === 'stroke') renderStrokeNode(item);
+      renderNodeByType(item);
       return;
     }
-
     if (existing.isDragging()) return;
 
     existing.position({ x: item.x ?? 0, y: item.y ?? 0 });
@@ -590,46 +943,60 @@ App.canvas = (function () {
 
     if (item.type === 'note') {
       const textNode = existing.findOne('.note-body');
-      if (textNode && textNode.text() !== item.text) {
-        textNode.text(item.text);
-      }
+      if (textNode && textNode.text() !== item.text) textNode.text(item.text);
       const bgNode = existing.findOne('.note-bg');
-      if (bgNode && item.bgColor && bgNode.fill() !== item.bgColor) {
-        bgNode.fill(item.bgColor);
+      if (bgNode && item.bgColor && bgNode.fill() !== item.bgColor) bgNode.fill(item.bgColor);
+      const pinNode = existing.findOne('.note-pin');
+      if (pinNode) pinNode.visible(!!item.locked);
+      existing.draggable(App.state.tool === 'select' && !App.state.isLocked && !item.locked);
+      if (item.locked && App.state.selectedItemId === item.id) {
+        setSelectedItem(null);
       }
     } else if (item.type === 'stroke') {
       if (item.strokeColor && existing.stroke() !== item.strokeColor) {
         existing.stroke(item.strokeColor);
       }
+    } else if (item.type === 'sticker') {
+      if (item.emoji && existing.text() !== item.emoji) {
+        existing.text(item.emoji);
+      }
     }
-    layer.batchDraw();
+    mainLayer.batchDraw();
   }
 
   function applyRemoteDelete(id) {
-    const existing = layer.findOne('#' + id);
+    const existing = mainLayer.findOne('#' + id);
     if (existing) {
-      if (transformer.nodes().includes(existing)) {
-        transformer.nodes([]);
-        App.ui.updateDeleteBtn(false);
+      if (App.state.selectedItemId === id) {
+        setSelectedItem(null);
       }
       existing.destroy();
-      layer.batchDraw();
+      mainLayer.batchDraw();
     }
   }
 
   function refreshToolInteractivity() {
-    if (!stage || !layer) return;
-    const isSelect = App.state.tool === 'select';
+    if (!stage || !mainLayer) return;
+    const tool = App.state.tool;
+    const isSelect = tool === 'select';
+    const isEraser = tool === 'eraser';
+
     stage.draggable(isSelect);
-    if (!isSelect) {
-      transformer.nodes([]);
-      App.ui.updateDeleteBtn(false);
+    const container = document.getElementById('canvas-container');
+    if (container) {
+      container.style.cursor = isSelect ? 'grab' : isEraser ? 'cell' : 'crosshair';
     }
-    layer.getChildren((node) => node !== transformer).forEach((node) => {
-      node.listening(isSelect);
-      node.draggable(isSelect && !App.state.isLocked);
+
+    if (!isSelect) {
+      setSelectedItem(null);
+    }
+
+    mainLayer.getChildren((node) => node !== transformer).forEach((node) => {
+      const item = getItemById(node.id());
+      node.listening(isSelect || isEraser);
+      node.draggable(isSelect && !App.state.isLocked && !(item && item.locked));
     });
-    layer.batchDraw();
+    mainLayer.batchDraw();
   }
 
   function getItemById(id) {
@@ -637,8 +1004,53 @@ App.canvas = (function () {
   }
 
   function getSelectedItem() {
-    const node = transformer.nodes()[0];
-    return node ? getItemById(node.id()) : null;
+    return getItemById(App.state.selectedItemId);
+  }
+
+  function updateNote(id, { text, bgColor }) {
+    if (App.state.isLocked) return;
+    const current = getItemById(id);
+    if (!current || current.type !== 'note') return;
+    const beforeSnap = clone(current);
+
+    const updated = {
+      ...current,
+      text: text ?? current.text,
+      bgColor: bgColor ?? current.bgColor,
+      updatedBy: App.state.nickname,
+      updatedAt: Date.now(),
+      lastAction: 'แก้ไขข้อความโน้ต',
+    };
+    applyRemoteUpsert(updated);
+    App.audio.playPop();
+    App.history.push({ type: 'update', before: beforeSnap, after: updated, label: 'แก้ไขโน้ต' });
+    App.backend.saveItem(updated, 'UPDATE_NOTE');
+  }
+
+  function toggleNotePin(id) {
+    if (App.state.isLocked) return;
+    if (!App.state.isVip) {
+      App.ui.openShopModal();
+      App.ui.showToast('👑 อัปเกรด VIP เพื่อปลดล็อกการปักหมุดโน้ตห้ามลบ!');
+      return false;
+    }
+    const current = getItemById(id);
+    if (!current || current.type !== 'note') return false;
+    const beforeSnap = clone(current);
+    const nextLocked = !current.locked;
+    const updated = {
+      ...current,
+      locked: nextLocked,
+      updatedBy: App.state.nickname,
+      updatedAt: Date.now(),
+      lastAction: nextLocked ? 'ปักหมุดโน้ต' : 'ปลดหมุดโน้ต',
+    };
+    applyRemoteUpsert(updated);
+    App.history.push({ type: 'update', before: beforeSnap, after: updated, label: updated.lastAction });
+    App.backend.saveItem(updated, 'TOGGLE_PIN');
+    App.ui.renderSubpanel();
+    App.ui.showToast(nextLocked ? '📌 ปักหมุดโน้ตเรียบร้อยแล้ว' : '🔓 ปลดหมุดโน้ตแล้ว');
+    return true;
   }
 
   function changeItemColor(id, colorObj) {
@@ -669,27 +1081,27 @@ App.canvas = (function () {
   }
 
   function bringToFront(id) {
-    const node = layer.findOne('#' + id);
+    const node = mainLayer.findOne('#' + id);
     if (!node) return;
     node.moveToTop();
     transformer.moveToTop();
-    layer.draw();
+    mainLayer.draw();
     App.ui.showToast('⬆️ นำมาไว้ด้านหน้าแล้ว');
   }
 
   function sendToBack(id) {
-    const node = layer.findOne('#' + id);
+    const node = mainLayer.findOne('#' + id);
     if (!node) return;
     node.moveToBottom();
     transformer.moveToTop();
-    layer.draw();
+    mainLayer.draw();
     App.ui.showToast('⬇️ ส่งไปด้านหลังแล้ว');
   }
 
   function copyItem(itemId) {
     const target = itemId ? getItemById(itemId) : getSelectedItem();
     if (!target) {
-      App.ui.showToast('คลิกเลือกโน้ตหรือเส้นวาดก่อนคัดลอก (Ctrl+C)');
+      App.ui.showToast('คลิกเลือกโน้ต สติกเกอร์ หรือเส้นวาดก่อนคัดลอก (Ctrl+C)');
       return false;
     }
     App.state.clipboard = clone(target);
@@ -702,6 +1114,10 @@ App.canvas = (function () {
     if (App.state.isLocked) return;
     const target = getItemById(id);
     if (!target) return;
+    if (target.locked) {
+      App.ui.showToast('🔒 โน้ตนี้ถูกปักหมุด VIP ไว้ ไม่สามารถลบได้');
+      return;
+    }
     const snap = clone(target);
     applyRemoteDelete(id);
     App.history.push({ type: 'delete', before: [snap], after: null, label });
@@ -715,7 +1131,11 @@ App.canvas = (function () {
     }
     const target = itemId ? getItemById(itemId) : getSelectedItem();
     if (!target) {
-      App.ui.showToast('คลิกเลือกโน้ตหรือเส้นวาดก่อนตัด (Ctrl+X)');
+      App.ui.showToast('คลิกเลือกวัตถุก่อนตัด (Ctrl+X)');
+      return false;
+    }
+    if (target.locked) {
+      App.ui.showToast('🔒 โน้ตนี้ถูกปักหมุด VIP ไว้ ตัดไม่ได้');
       return false;
     }
     App.state.clipboard = clone(target);
@@ -753,7 +1173,7 @@ App.canvas = (function () {
 
     const src = clone(App.state.clipboard);
     const now = Date.now();
-    const prefix = src.type === 'stroke' ? 'stroke_' : 'note_';
+    const prefix = `${src.type}_`;
     const id = prefix + now + '_' + Math.random().toString(36).substring(2, 6);
 
     let nextX = src.x || 0;
@@ -761,8 +1181,14 @@ App.canvas = (function () {
 
     if (targetWorldPos) {
       if (src.type === 'note') {
-        nextX = Math.round(targetWorldPos.x - 85);
-        nextY = Math.round(targetWorldPos.y - 75);
+        nextX = Math.round(targetWorldPos.x - 95);
+        nextY = Math.round(targetWorldPos.y - 80);
+      } else if (src.type === 'sticker') {
+        nextX = Math.round(targetWorldPos.x - 28);
+        nextY = Math.round(targetWorldPos.y - 28);
+      } else if (src.type === 'chaos') {
+        nextX = Math.round(targetWorldPos.x);
+        nextY = Math.round(targetWorldPos.y);
       } else {
         const center = getStrokeCenter(src);
         nextX = Math.round((src.x || 0) + (targetWorldPos.x - center.x));
@@ -778,6 +1204,7 @@ App.canvas = (function () {
     const item = {
       ...src,
       id,
+      locked: false,
       author: App.state.nickname,
       updatedBy: App.state.nickname,
       createdAt: now,
@@ -787,15 +1214,12 @@ App.canvas = (function () {
       y: nextY,
     };
 
-    if (item.type === 'note') renderNoteNode(item);
-    else renderStrokeNode(item);
-
-    const newNode = layer.findOne('#' + id);
-    if (newNode && App.state.tool === 'select') {
-      transformer.nodes([newNode]);
-      App.ui.updateDeleteBtn(true);
+    renderNodeByType(item);
+    if (App.state.tool === 'select') {
+      setSelectedItem(id);
     }
 
+    App.audio.playPop();
     App.history.push({ type: 'add', before: null, after: item, label: actionLabel });
     App.backend.saveItem(item, actionCode);
     App.ui.showToast(actionCode === 'DUPLICATE_ITEM' ? '📑 ทำซ้ำวัตถุแล้ว' : '📋 วางลงกระดานแล้ว');
@@ -805,7 +1229,7 @@ App.canvas = (function () {
   function duplicateItem(itemId) {
     const target = itemId ? getItemById(itemId) : getSelectedItem();
     if (!target) {
-      App.ui.showToast('คลิกเลือกโน้ตหรือเส้นวาดก่อนทำซ้ำ');
+      App.ui.showToast('คลิกเลือกวัตถุก่อนทำซ้ำ');
       return false;
     }
     App.state.clipboard = clone(target);
@@ -821,103 +1245,61 @@ App.canvas = (function () {
     nodes.forEach((node) => {
       const id = node.id();
       const snap = getItemById(id);
+      if (snap?.locked) {
+        App.ui.showToast('🔒 โน้ตนี้ถูกปักหมุด VIP ไว้ ไม่สามารถลบได้');
+        return;
+      }
       if (snap) removedSnaps.push(clone(snap));
       node.destroy();
       App.backend.deleteItem(id);
     });
     if (removedSnaps.length) {
       App.history.push({ type: 'delete', before: removedSnaps, after: null, label: 'ลบรายการ' });
+      App.ui.showToast('🗑️ ลบรายการที่เลือกแล้ว');
     }
-    transformer.nodes([]);
-    App.ui.updateDeleteBtn(false);
-    layer.draw();
-    App.ui.showToast('ลบรายการที่เลือกแล้ว');
+    setSelectedItem(null);
+    mainLayer.draw();
   }
 
   function dropRandomSticker(worldPos = null) {
-    if (App.state.isLocked) {
-      App.ui.showToast('🔒 ห้องหมดเวลาแล้ว');
-      return;
-    }
-    App.ui.bumpAdaptiveTool('sticker');
-    const memes = App.CONFIG.MEMES;
-    const pick = memes[Math.floor(Math.random() * memes.length)];
-    const x = worldPos ? Math.round(worldPos.x - 85) : undefined;
-    const y = worldPos ? Math.round(worldPos.y - 75) : undefined;
-    createStickyNote(pick, x, y, '#FBCFE8', App.state.nickname, 'สุ่มมีม');
-  }
-
-  function playChaosEffectOnly() {
-    const shell = document.getElementById('app-shell');
-    if (shell) {
-      shell.classList.remove('shake-screen');
-      void shell.offsetWidth;
-      shell.classList.add('shake-screen');
-    }
-    playPopSound();
-  }
-
-  function triggerChaosBomb(worldPos = null) {
-    if (App.state.isLocked) {
-      App.ui.showToast('🔒 ห้องหมดเวลาแล้ว');
-      return;
-    }
-    App.ui.bumpAdaptiveTool('chaos');
-    playChaosEffectOnly();
-    App.backend.sendChaosShake();
-
-    const splats = App.CONFIG.CHAOS_SPLATS;
-    const splatText = splats[Math.floor(Math.random() * splats.length)];
-    const x = worldPos ? Math.round(worldPos.x - 85) : undefined;
-    const y = worldPos ? Math.round(worldPos.y - 75) : undefined;
-    createStickyNote(splatText, x, y, '#FECDD3', App.state.nickname, 'ปล่อยไอเทมป่วน');
-    App.ui.showToast('💣 ปล่อยไอเทมป่วนใส่ห้องแล้ว!');
-  }
-
-  function playPopSound() {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(280, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(75, ctx.currentTime + 0.18);
-      gain.gain.setValueAtTime(0.2, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.18);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.18);
-    } catch (e) {}
+    const stickers = App.CONFIG.MEME_STICKERS;
+    const pick = stickers[Math.floor(Math.random() * stickers.length)];
+    return createSticker(pick, worldPos?.x, worldPos?.y);
   }
 
   function exportBoard() {
+    const prevSelected = App.state.selectedItemId;
     transformer.nodes([]);
-    App.ui.updateDeleteBtn(false);
 
-    // วาดพื้นหลังทึบตามธีมก่อน Export เพื่อให้ภาพคมชัดเมื่อแชร์
+    const bgLayer = new Konva.Layer();
     const bgRect = new Konva.Rect({
       x: -stage.x() / stage.scaleX(),
       y: -stage.y() / stage.scaleY(),
       width: stage.width() / stage.scaleX(),
       height: stage.height() / stage.scaleY(),
-      fill: App.state.theme === 'dark' ? '#09090b' : '#f8fafc',
+      fill: document.documentElement.classList.contains('dark') ? '#09090b' : '#fafafa',
       listening: false,
     });
-    layer.add(bgRect);
-    bgRect.moveToBottom();
-    layer.draw();
+    bgLayer.add(bgRect);
+    stage.add(bgLayer);
+    bgLayer.moveToBottom();
+    stage.draw();
 
     const dataURL = stage.toDataURL({ pixelRatio: 2 });
-    bgRect.destroy();
-    layer.draw();
+    bgLayer.destroy();
+    if (prevSelected) setSelectedItem(prevSelected);
+    else stage.draw();
 
     const link = document.createElement('a');
     link.download = `chaos-canvas-${App.state.roomSlug}.png`;
     link.href = dataURL;
+    document.body.appendChild(link);
     link.click();
+    document.body.removeChild(link);
+
+    App.audio.playSuccess();
     App.inspector.logEvent('EXPORT_PNG', { resolution: '2x', watermark: !App.state.isVip });
-    App.ui.showToast('ดาวน์โหลดภาพกระดานเรียบร้อย!');
+    App.ui.showToast(`📸 บันทึกภาพ chaos-canvas-${App.state.roomSlug}.png แล้ว!`);
   }
 
   return {
@@ -926,12 +1308,18 @@ App.canvas = (function () {
     getZoomPercent,
     resetViewport,
     addStickyNote: createStickyNote,
-    openEditNoteModal,
+    createSticker,
+    dropRandomSticker,
+    triggerChaos,
+    playAirhornEffect,
+    updateNote,
+    toggleNotePin,
     loadItems,
     applyLocalSnapshot,
     applyRemoteUpsert,
     applyRemoteDelete,
     refreshToolInteractivity,
+    setSelectedItem,
     getItemById,
     getSelectedItem,
     changeItemColor,
@@ -943,9 +1331,6 @@ App.canvas = (function () {
     duplicateItem,
     deleteById,
     deleteSelected,
-    dropRandomSticker,
-    triggerChaosBomb,
-    playChaosEffectOnly,
     exportBoard,
   };
 })();

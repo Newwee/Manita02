@@ -1,8 +1,12 @@
 /**
- * app.js — จุดเริ่มต้นของแอป ผูก Event และคีย์ลัดทั้งหมด (รองรับทั้งคีย์บอร์ดไทยและอังกฤษ)
+ * app.js — จุดเริ่มต้นของแอป ผูก Event, Lucide Icons และคีย์ลัดทั้งหมด
  */
 document.addEventListener('DOMContentLoaded', async () => {
-  // 1. เริ่มต้น UI + Canvas + Presence และเชื่อม Backend จริง
+  // 1. เริ่มต้นไอคอน, UI, Canvas, Presence และเชื่อม Backend จริง
+  if (window.lucide?.createIcons) {
+    window.lucide.createIcons();
+  }
+
   App.ui.init();
   App.canvas.init();
   App.presence.init();
@@ -10,35 +14,30 @@ document.addEventListener('DOMContentLoaded', async () => {
   await App.backend.init();
   await App.backend.joinRoom(App.state.roomSlug, App.state.roomTitle);
 
-  // 2. ผูกปุ่มแถบด้านบน (Top Floating Bar)
-  document.getElementById('room-btn').addEventListener('click', () => App.ui.openModal('room-modal'));
+  // 2. ผูกปุ่มแถบด้านบน (Top Floating Header)
+  document.getElementById('room-btn').addEventListener('click', () => App.ui.openModal('room-switcher-modal'));
   document.getElementById('nickname-btn').addEventListener('click', App.ui.openNicknameModal);
-  document.getElementById('sys-toggle-btn').addEventListener('click', App.inspector.toggleDrawer);
+  document.getElementById('toggle-bots-btn').addEventListener('click', App.presence.toggleCursors);
   document.getElementById('activity-btn').addEventListener('click', App.ui.openActivityModal);
-  document.getElementById('bot-toggle-btn').addEventListener('click', App.presence.toggleCursors);
+  document.getElementById('sys-toggle-btn').addEventListener('click', App.inspector.toggleDrawer);
+  document.getElementById('vip-btn').addEventListener('click', App.ui.openShopModal);
   document.getElementById('theme-btn').addEventListener('click', App.ui.toggleTheme);
   document.getElementById('share-btn').addEventListener('click', App.ui.copyShareLink);
   document.getElementById('export-btn').addEventListener('click', App.canvas.exportBoard);
+  document.getElementById('zoom-reset-btn').addEventListener('click', App.canvas.resetViewport);
 
   // 3. แถบพิมพ์ข้อความด่วน (Quick Type Bar)
   document.getElementById('quick-type-form').addEventListener('submit', App.ui.handleQuickPost);
 
-  // 4. แถบเครื่องมือด้านล่าง (Bottom Dock)
-  document.querySelectorAll('.tool-btn[data-tool]').forEach((btn) => {
+  // 4. แถบเครื่องมือด้านล่าง (Bottom Adaptive Dock)
+  document.querySelectorAll('.dock-btn[data-tool]').forEach((btn) => {
     const tool = btn.dataset.tool;
-    if (tool === 'sticker') {
-      btn.addEventListener('click', () => App.canvas.dropRandomSticker());
-    } else if (tool === 'chaos') {
-      btn.addEventListener('click', () => App.canvas.triggerChaosBomb());
-    } else {
-      btn.addEventListener('click', () => App.ui.setTool(tool));
-    }
+    btn.addEventListener('click', () => App.ui.setTool(tool));
   });
 
-  document.getElementById('delete-selected-btn').addEventListener('click', App.canvas.deleteSelected);
   document.getElementById('undo-btn').addEventListener('click', App.history.undo);
   document.getElementById('redo-btn').addEventListener('click', App.history.redo);
-  document.getElementById('vip-btn').addEventListener('click', () => App.ui.openModal('vip-modal'));
+  document.getElementById('delete-selected-btn').addEventListener('click', App.ui.handleQuickTrash);
 
   // 5. แผงสถานะหลังบ้าน (System Drawer)
   document.getElementById('sys-close-btn').addEventListener('click', App.inspector.toggleDrawer);
@@ -48,37 +47,52 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   // 6. Modals
-  document.getElementById('room-modal-close').addEventListener('click', () => App.ui.closeModal('room-modal'));
+  document.getElementById('note-editor-close').addEventListener('click', App.ui.closeNoteEditor);
+  document.getElementById('note-editor-cancel-btn').addEventListener('click', App.ui.closeNoteEditor);
+  document.getElementById('note-editor-save-btn').addEventListener('click', App.ui.saveNoteEditor);
+  document.getElementById('note-editor-delete-btn').addEventListener('click', App.ui.deleteEditingNote);
+  document.getElementById('note-editor-pin-btn').addEventListener('click', App.ui.toggleEditingNotePin);
+  document.getElementById('note-editor-textarea').addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      App.ui.saveNoteEditor();
+    }
+  });
+
+  document.getElementById('room-modal-close').addEventListener('click', () => App.ui.closeModal('room-switcher-modal'));
   document.getElementById('join-public-btn').addEventListener('click', () => {
     App.ui.switchRoom(App.CONFIG.PUBLIC_ROOM_SLUG, App.CONFIG.PUBLIC_ROOM_TITLE);
   });
+  document.getElementById('random-room-name-btn').addEventListener('click', App.ui.randomizeRoomName);
   document.getElementById('create-private-btn').addEventListener('click', App.ui.createPrivateLinkRoom);
   document.getElementById('room-code-form').addEventListener('submit', App.ui.joinRoomByCode);
   document.getElementById('clear-board-btn').addEventListener('click', App.ui.clearCurrentBoard);
 
-  document.getElementById('vip-modal-close').addEventListener('click', () => App.ui.closeModal('vip-modal'));
+  document.getElementById('nickname-form').addEventListener('submit', App.ui.saveGuestNickname);
+  document.getElementById('nickname-cancel-btn').addEventListener('click', () => App.ui.closeModal('nickname-modal'));
+
+  document.getElementById('vip-modal-close').addEventListener('click', () => App.ui.closeModal('shop-modal'));
   document.getElementById('vip-activate-btn').addEventListener('click', App.ui.activateVip);
 
   document.getElementById('activity-modal-close').addEventListener('click', () => App.ui.closeModal('activity-modal'));
 
-  document.getElementById('text-modal-close').addEventListener('click', () => App.ui.closeModal('text-modal'));
-  document.getElementById('text-modal-cancel').addEventListener('click', () => App.ui.closeModal('text-modal'));
-  document.getElementById('text-modal-form').addEventListener('submit', App.ui.submitTextModal);
-
   // ปิด Modal เมื่อคลิกพื้นหลังดำ
-  ['room-modal', 'vip-modal', 'text-modal', 'activity-modal'].forEach((id) => {
+  ['note-editor-modal', 'room-switcher-modal', 'nickname-modal', 'shop-modal', 'activity-modal'].forEach((id) => {
     document.getElementById(id).addEventListener('click', (e) => {
-      if (e.target.id === id) App.ui.closeModal(id);
+      if (e.target.id === id) {
+        if (id === 'note-editor-modal') App.ui.closeNoteEditor();
+        else App.ui.closeModal(id);
+      }
     });
   });
 
-  // ดึงโฟกัสมาที่กระดานทันทีเมื่อคลิกหรือคลิกขวาบนกระดาน (ไม่ให้ช่องพิมพ์ค้างโฟกัส)
-  const konvaContainer = document.getElementById('konva-container');
-  konvaContainer.addEventListener('pointerdown', () => {
+  // ดึงโฟกัสมาที่กระดานทันทีเมื่อคลิกหรือคลิกขวาบนกระดาน
+  const canvasContainer = document.getElementById('canvas-container');
+  canvasContainer.addEventListener('pointerdown', () => {
     if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
       document.activeElement.blur();
     }
-    konvaContainer.focus({ preventScroll: true });
+    canvasContainer.focus({ preventScroll: true });
   }, { capture: true });
 
   // ปิด Context Menu เมื่อคลิกนอกเมนูหรือเปลี่ยนขนาดจอ
@@ -90,13 +104,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   window.addEventListener('resize', App.contextMenu.hide);
   window.addEventListener('blur', App.contextMenu.hide);
+  document.getElementById('context-menu').addEventListener('contextmenu', (e) => e.preventDefault());
 
-  // ป้องกัน browser contextmenu บนพื้นที่เมนูคลิกขวาเอง
-  document.getElementById('context-menu').addEventListener('contextmenu', (e) => {
-    e.preventDefault();
-  });
-
-  // 7. คีย์ลัดทั้งหมด (ใช้ e.code เพื่อให้ทำงานได้แม้เปิดแป้นพิมพ์ภาษาไทยอยู่)
+  // 7. คีย์ลัดทั้งหมด (ใช้ e.code รองรับทั้งคีย์บอร์ดไทยและอังกฤษ)
   document.addEventListener('keydown', (e) => {
     const tag = document.activeElement?.tagName;
     const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable;
@@ -104,7 +114,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (e.key === 'Escape') {
       App.contextMenu.hide();
-      ['room-modal', 'vip-modal', 'text-modal', 'activity-modal'].forEach((id) => App.ui.closeModal(id));
+      App.ui.closeNoteEditor();
+      ['room-switcher-modal', 'nickname-modal', 'shop-modal', 'activity-modal'].forEach((id) => App.ui.closeModal(id));
+      if (!isTyping) App.ui.setTool('select');
       return;
     }
 
@@ -148,14 +160,22 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (!ctrl && !e.altKey) {
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        e.preventDefault();
-        App.canvas.deleteSelected();
+        if (App.state.selectedItemId) {
+          e.preventDefault();
+          App.canvas.deleteSelected();
+        }
       } else if (e.code === 'KeyV' || e.code === 'Digit1') {
         App.ui.setTool('select');
       } else if (e.code === 'KeyP' || e.code === 'Digit2') {
         App.ui.setTool('draw');
-      } else if (e.code === 'KeyN' || e.code === 'Digit3') {
+      } else if (e.code === 'KeyE' || e.code === 'Digit3') {
+        App.ui.setTool('eraser');
+      } else if (e.code === 'KeyN' || e.code === 'Digit4') {
         App.ui.setTool('note');
+      } else if (e.code === 'KeyS' || e.code === 'Digit5') {
+        App.ui.setTool('sticker');
+      } else if (e.code === 'KeyC' || e.code === 'Digit6') {
+        App.ui.setTool('chaos');
       }
     }
   });

@@ -1,6 +1,20 @@
 /* ==================== BASE & TYPOGRAPHY ==================== */
-body {
-  font-family: 'IBM Plex Sans Thai', sans-serif;
+* {
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+input, textarea {
+  user-select: text;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: 'Prompt', 'Noto Sans Thai', sans-serif;
   overscroll-behavior: none;
 }
 
@@ -8,30 +22,48 @@ body {
   font-family: 'JetBrains Mono', monospace;
 }
 
-/* ==================== CANVAS GRID BACKGROUNDS ==================== */
-.canvas-grid-light {
-  background-color: #f8fafc;
-  background-image: radial-gradient(#cbd5e1 1.25px, transparent 1.25px);
+/* ==================== CANVAS DOT GRID ==================== */
+.canvas-dot-grid {
+  background-color: #fafafa;
+  background-image: radial-gradient(#d4d4d8 1.25px, transparent 1.25px);
   background-size: 24px 24px;
+  transition: background-color 0.25s ease;
 }
 
-.canvas-grid-dark {
+html.dark .canvas-dot-grid {
   background-color: #09090b;
   background-image: radial-gradient(#27272a 1.25px, transparent 1.25px);
   background-size: 24px 24px;
 }
 
 /* ==================== ANIMATIONS ==================== */
-@keyframes shake {
-  0%, 100% { transform: translate(0, 0) rotate(0deg); }
-  20% { transform: translate(-6px, 4px) rotate(-1deg); }
-  40% { transform: translate(6px, -4px) rotate(1deg); }
-  60% { transform: translate(-4px, -3px) rotate(0deg); }
-  80% { transform: translate(4px, 3px) rotate(1deg); }
+@keyframes popIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
 }
 
+.animate-pop {
+  animation: popIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes screenShake {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  15% { transform: translate(-8px, -6px) rotate(-0.8deg); }
+  30% { transform: translate(8px, 5px) rotate(0.8deg); }
+  45% { transform: translate(-6px, 6px) rotate(-0.5deg); }
+  60% { transform: translate(6px, -4px) rotate(0.5deg); }
+  75% { transform: translate(-4px, 3px) rotate(-0.3deg); }
+}
+
+.animate-shake,
 .shake-screen {
-  animation: shake 0.35s ease-in-out;
+  animation: screenShake 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
 /* ==================== SCROLLBAR UTILITIES ==================== */

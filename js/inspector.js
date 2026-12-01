@@ -6,17 +6,21 @@ window.App = window.App || {};
 App.inspector = (function () {
   const ACTION_META = {
     ADD_NOTE:           { icon: '📝', label: 'แปะโน้ต' },
+    ADD_STICKER:        { icon: '😊', label: 'แปะสติกเกอร์' },
+    ADD_CHAOS:          { icon: '💣', label: 'ปล่อยไอเทมป่วน' },
     REMOTE_ADD:         { icon: '📝', label: 'เพิ่มวัตถุใหม่' },
     UPDATE_NOTE:        { icon: '✏️', label: 'แก้ไขข้อความโน้ต' },
+    TOGGLE_PIN:         { icon: '📌', label: 'ปักหมุด/ปลดหมุดโน้ต' },
     REMOTE_UPDATE:      { icon: '✏️', label: 'อัปเดตวัตถุ' },
     REMOTE_SYNC:        { icon: '🔄', label: 'อัปเดตกระดาน' },
     COMMIT_STROKE:      { icon: '🎨', label: 'วาดเส้น' },
-    COMMIT_MOVE:        { icon: '✋', label: 'ย้าย/ปรับขนาดโน้ต' },
+    COMMIT_MOVE:        { icon: '✋', label: 'ย้าย/ปรับขนาดวัตถุ' },
     COMMIT_MOVE_STROKE: { icon: '✋', label: 'ย้าย/ปรับขนาดเส้น' },
     CHANGE_COLOR:       { icon: '🎨', label: 'เปลี่ยนสี' },
     PASTE_ITEM:         { icon: '📋', label: 'วางวัตถุ' },
     DUPLICATE_ITEM:     { icon: '📑', label: 'ทำซ้ำวัตถุ' },
     CUT_ITEM:           { icon: '✂️', label: 'ตัดวัตถุ' },
+    ERASE_ITEM:         { icon: '🧽', label: 'ลบด้วยยางลบ' },
     DELETE_ITEM:        { icon: '🗑️', label: 'ลบวัตถุ' },
     REMOTE_DELETE:      { icon: '🗑️', label: 'ลบวัตถุ' },
     UNDO_ADD:           { icon: '↩️', label: 'เลิกทำการเพิ่ม' },
@@ -96,14 +100,19 @@ App.inspector = (function () {
     const actor = actorOverride || detailObj?.updatedBy || detailObj?.author || App.state.nickname;
     const snippet = detailObj?.text
       ? `"${String(detailObj.text).slice(0, 32)}${String(detailObj.text).length > 32 ? '…' : ''}"`
-      : detailObj?.type === 'stroke'
-        ? 'เส้นวาด'
-        : '';
+      : detailObj?.type === 'sticker' && detailObj?.emoji
+        ? `สติกเกอร์ ${detailObj.emoji}`
+        : detailObj?.type === 'chaos'
+          ? (detailObj.chaosType === 'egg' ? '🥚 ปาไข่' : '🎨 สาดสี')
+          : detailObj?.type === 'stroke'
+            ? 'เส้นวาด'
+            : '';
 
     const deleteOrUndoActions = new Set([
       'UNDO_ADD',
       'REDO_DELETE',
       'DELETE_ITEM',
+      'ERASE_ITEM',
       'CUT_ITEM',
       'REMOTE_DELETE',
     ]);

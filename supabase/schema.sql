@@ -13,12 +13,20 @@ create table if not exists public.rooms (
 create table if not exists public.canvas_items (
   id text primary key,
   room_slug text not null references public.rooms(slug) on delete cascade,
-  type text not null check (type in ('note', 'stroke')),
+  type text not null,
   data jsonb not null,
   author text not null default 'Anonymous',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+do $$
+begin
+  alter table public.canvas_items drop constraint if exists canvas_items_type_check;
+  alter table public.canvas_items
+    add constraint canvas_items_type_check
+    check (type in ('note', 'stroke', 'sticker', 'chaos'));
+end $$;
 
 create index if not exists idx_canvas_items_room_created
   on public.canvas_items (room_slug, created_at asc);
