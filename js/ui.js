@@ -616,7 +616,7 @@ App.ui = (function () {
       clearBtn.type = 'button';
       clearBtn.className = 'px-2.5 py-1.5 rounded-xl text-xs font-bold bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400 hover:bg-rose-100 shrink-0';
       clearBtn.textContent = '🧹 ล้างกระดาน';
-      clearBtn.addEventListener('click', clearCurrentBoard);
+      clearBtn.addEventListener('click', requestClearBoard);
       row.appendChild(clearBtn);
     } else if (tool === 'note') {
       const row = makeRow();
@@ -876,6 +876,23 @@ App.ui = (function () {
     showToast('👑', 'อัปเกรดห้อง VIP ถาวรสำเร็จ! ตอนนี้ปักหมุดโน้ตห้ามลบได้แล้ว');
   }
 
+  function requestClearBoard() {
+    if (App.state.isLocked) {
+      showToast('🔒', 'ห้องหมดเวลาแล้ว');
+      return;
+    }
+    if (!App.state.items.length) {
+      showToast('🧹', 'กระดานว่างอยู่แล้ว');
+      return;
+    }
+    const desc = document.getElementById('confirm-clear-desc');
+    if (desc) {
+      desc.textContent = `ต้องการลบวัตถุทั้งหมด ${App.state.items.length} ชิ้น บนกระดานห้องนี้ใช่ไหม? (กด Ctrl+Z กู้คืนได้)`;
+    }
+    closeModal('room-switcher-modal');
+    openModal('confirm-clear-modal');
+  }
+
   async function clearCurrentBoard() {
     if (App.state.isLocked) {
       showToast('🔒', 'ห้องหมดเวลาแล้ว');
@@ -887,6 +904,7 @@ App.ui = (function () {
     if (backup.length) {
       App.history?.push({ type: 'delete', before: backup, after: null, label: 'ล้างกระดาน' });
     }
+    closeModal('confirm-clear-modal');
     closeModal('room-switcher-modal');
     showToast('🧹', 'ล้างกระดานห้องนี้เรียบร้อยแล้ว');
   }
@@ -895,7 +913,7 @@ App.ui = (function () {
     if (App.state.selectedItemId) {
       App.canvas.deleteSelected();
     } else {
-      clearCurrentBoard();
+      requestClearBoard();
     }
   }
 
@@ -960,6 +978,7 @@ App.ui = (function () {
     copyShareLink,
     openShopModal,
     activateVip,
+    requestClearBoard,
     clearCurrentBoard,
     handleQuickTrash,
     openActivityModal,

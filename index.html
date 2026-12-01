@@ -386,6 +386,29 @@
     </form>
   </div>
 
+  <!-- 6.6 Modal ยืนยันล้างทั้งกระดาน -->
+  <div id="confirm-clear-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/45 backdrop-blur-sm p-4">
+    <div class="w-full max-w-xs rounded-3xl p-5 shadow-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 animate-pop text-center space-y-3">
+      <div class="mx-auto w-12 h-12 rounded-2xl bg-rose-100 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center text-2xl">
+        🗑️
+      </div>
+      <div>
+        <h3 class="font-bold text-base">ลบทั้งกระดานจริงไหม?</h3>
+        <p id="confirm-clear-desc" class="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+          วัตถุทั้งหมดบนกระดานห้องนี้จะถูกลบออก (กด Ctrl+Z เพื่อกู้คืนได้)
+        </p>
+      </div>
+      <div class="flex gap-2 pt-1">
+        <button id="confirm-clear-cancel" type="button" class="flex-1 py-2.5 rounded-xl text-xs font-semibold bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors">
+          ยกเลิก
+        </button>
+        <button id="confirm-clear-ok" type="button" class="flex-1 py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white hover:bg-rose-700 active:scale-95 transition-all">
+          ลบทั้งกระดาน
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- 7. Modal VIP Shop -->
   <div id="shop-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 backdrop-blur-sm p-4">
     <div class="w-full max-w-md rounded-3xl p-6 shadow-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 animate-pop max-h-[90vh] overflow-y-auto">

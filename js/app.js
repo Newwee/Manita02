@@ -66,7 +66,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('random-room-name-btn').addEventListener('click', App.ui.randomizeRoomName);
   document.getElementById('create-private-btn').addEventListener('click', App.ui.createPrivateLinkRoom);
   document.getElementById('room-code-form').addEventListener('submit', App.ui.joinRoomByCode);
-  document.getElementById('clear-board-btn').addEventListener('click', App.ui.clearCurrentBoard);
+  document.getElementById('clear-board-btn').addEventListener('click', App.ui.requestClearBoard);
+
+  document.getElementById('confirm-clear-cancel').addEventListener('click', () => App.ui.closeModal('confirm-clear-modal'));
+  document.getElementById('confirm-clear-ok').addEventListener('click', App.ui.clearCurrentBoard);
 
   document.getElementById('nickname-form').addEventListener('submit', App.ui.saveGuestNickname);
   document.getElementById('nickname-cancel-btn').addEventListener('click', () => App.ui.closeModal('nickname-modal'));
@@ -84,7 +87,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   layersPopover.addEventListener('click', (e) => e.stopPropagation());
 
   // ปิด Modal เมื่อคลิกพื้นหลังดำ
-  ['note-editor-modal', 'room-switcher-modal', 'nickname-modal', 'shop-modal', 'activity-modal'].forEach((id) => {
+  ['note-editor-modal', 'room-switcher-modal', 'nickname-modal', 'shop-modal', 'activity-modal', 'confirm-clear-modal'].forEach((id) => {
     document.getElementById(id).addEventListener('click', (e) => {
       if (e.target.id === id) {
         if (id === 'note-editor-modal') App.ui.closeNoteEditor();
@@ -140,7 +143,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       App.colorWheel.close();
       App.ui.closeLayersPanel();
       App.ui.closeNoteEditor();
-      ['room-switcher-modal', 'nickname-modal', 'shop-modal', 'activity-modal'].forEach((id) => App.ui.closeModal(id));
+      ['room-switcher-modal', 'nickname-modal', 'shop-modal', 'activity-modal', 'confirm-clear-modal'].forEach((id) => App.ui.closeModal(id));
       if (!isTyping) App.ui.setTool('select');
       return;
     }
