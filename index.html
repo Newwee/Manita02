@@ -34,6 +34,7 @@
   <script defer src="js/config.js"></script>
   <script defer src="js/state.js"></script>
   <script defer src="js/audio.js"></script>
+  <script defer src="js/colorwheel.js"></script>
   <script defer src="js/inspector.js"></script>
   <script defer src="js/history.js"></script>
   <script defer src="js/backend.js"></script>
@@ -51,6 +52,9 @@
 
     <!-- เลเยอร์แสดงเคอร์เซอร์เพื่อนที่ออนไลน์จริง -->
     <div id="cursors-layer" class="pointer-events-none fixed inset-0 z-20 overflow-hidden"></div>
+
+    <!-- วงกลมบอกขนาดหัวแปรงยางลบ -->
+    <div id="eraser-cursor" class="pointer-events-none fixed z-[25] hidden rounded-full border-2 border-rose-500/90 bg-white/25 dark:bg-zinc-900/25 shadow-sm -translate-x-1/2 -translate-y-1/2"></div>
   </div>
 
   <!-- Toast Notification Container -->
@@ -212,6 +216,32 @@
 
   <!-- Right-Click Context Menu -->
   <div id="context-menu" class="hidden fixed z-50 w-64 rounded-2xl border border-zinc-200/90 dark:border-zinc-700/80 bg-white/95 dark:bg-zinc-900/95 p-1.5 shadow-2xl backdrop-blur-xl"></div>
+
+  <!-- Circular RGB Color Wheel Popover -->
+  <div id="color-wheel-popover" class="hidden fixed z-50 w-52 rounded-3xl border border-zinc-200/90 dark:border-zinc-700/80 bg-white/95 dark:bg-zinc-900/95 p-3.5 shadow-2xl backdrop-blur-xl space-y-2.5 animate-pop">
+    <div class="flex items-center justify-between">
+      <span class="text-xs font-bold text-zinc-700 dark:text-zinc-200">🎨 เลือกสี RGB</span>
+      <button id="rgb-wheel-close" type="button" class="text-xs font-bold text-zinc-400 hover:text-zinc-700 dark:hover:text-white">✕</button>
+    </div>
+
+    <div class="relative mx-auto w-[160px] h-[160px]">
+      <canvas id="rgb-wheel-canvas" width="160" height="160" class="rounded-full cursor-crosshair touch-none shadow-inner"></canvas>
+      <div id="rgb-wheel-cursor" class="pointer-events-none absolute w-4 h-4 rounded-full border-2 border-white shadow-md -translate-x-1/2 -translate-y-1/2"></div>
+    </div>
+
+    <div class="space-y-1">
+      <div class="flex items-center justify-between text-[10px] text-zinc-500 dark:text-zinc-400">
+        <span>ความสว่าง</span>
+        <span id="rgb-wheel-rgb" class="font-mono-code">RGB(239, 68, 68)</span>
+      </div>
+      <input id="rgb-wheel-brightness" type="range" min="10" max="100" value="100" class="w-full accent-indigo-600 cursor-pointer" />
+    </div>
+
+    <div class="flex items-center gap-2">
+      <div id="rgb-wheel-preview" class="w-7 h-7 rounded-full border border-zinc-300 dark:border-zinc-600 shrink-0 shadow-sm"></div>
+      <input id="rgb-wheel-hex" type="text" maxlength="7" value="#ef4444" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2.5 py-1 text-xs font-mono-code uppercase outline-none focus:ring-2 focus:ring-indigo-500" />
+    </div>
+  </div>
 
   <!-- 5. Modal แก้ไขโพสต์อิท (Note Editor Modal) -->
   <div id="note-editor-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/45 backdrop-blur-sm p-4">

@@ -93,6 +93,33 @@ App.ui = (function () {
     closeModal('nickname-modal');
   }
 
+  // ==================== RGB COLOR WHEEL TRIGGER ====================
+  function makeRgbWheelBtn({ getHex, onPick, title = 'เลือกสี RGB แบบวงกลม' }) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.title = title;
+    btn.className = 'relative w-7 h-7 rounded-full shrink-0 border-2 border-white dark:border-zinc-700 shadow-sm hover:scale-110 transition-transform flex items-center justify-center';
+    btn.style.background = 'conic-gradient(#ef4444, #f59e0b, #eab308, #22c55e, #06b6d4, #3b82f6, #8b5cf6, #ec4899, #ef4444)';
+
+    const innerDot = document.createElement('span');
+    innerDot.className = 'w-3 h-3 rounded-full border border-white shadow-sm pointer-events-none';
+    innerDot.style.background = getHex();
+    btn.appendChild(innerDot);
+
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      App.colorWheel.open({
+        initialHex: getHex(),
+        anchorEl: btn,
+        onChange: (hex) => {
+          innerDot.style.background = hex;
+          onPick(hex);
+        },
+      });
+    });
+    return btn;
+  }
+
   // ==================== NOTE EDITOR MODAL ====================
   function renderNoteEditorColors() {
     const wrap = document.getElementById('note-editor-colors');
@@ -104,7 +131,9 @@ App.ui = (function () {
       btn.type = 'button';
       btn.title = `สี${c.label}`;
       btn.className = `w-6 h-6 rounded-full border-2 transition-transform ${
-        editingNoteColor === c.note ? 'scale-125 border-indigo-500' : 'border-zinc-300 dark:border-zinc-600'
+        editingNoteColor.toLowerCase() === c.note.toLowerCase()
+          ? 'scale-125 border-indigo-500'
+          : 'border-zinc-300 dark:border-zinc-600'
       }`;
       btn.style.background = c.note;
       btn.addEventListener('click', () => {
@@ -113,6 +142,15 @@ App.ui = (function () {
       });
       wrap.appendChild(btn);
     });
+
+    wrap.appendChild(
+      makeRgbWheelBtn({
+        getHex: () => editingNoteColor,
+        onPick: (hex) => {
+          editingNoteColor = hex;
+        },
+      })
+    );
   }
 
   function updateNoteEditorPinBtn(item) {
@@ -186,11 +224,11 @@ App.ui = (function () {
 
       if (isActive) {
         btn.className =
-          'dock-btn flex items-center gap-1 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white shadow-md transition-all duration-200 shrink-0';
+          'dock-btn flex items-center gap-1 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white shadow-md transition-colors duration-150 shrink-0';
         btn.style.transform = 'scale(1.04)';
       } else {
         btn.className =
-          'dock-btn flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-xl text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-all duration-200 shrink-0';
+          'dock-btn flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-xl text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors duration-150 shrink-0';
         const adaptiveScale = 0.97 + usageRatio * 0.04;
         btn.style.transform = `scale(${adaptiveScale.toFixed(2)})`;
       }
@@ -198,6 +236,7 @@ App.ui = (function () {
   }
 
   function setTool(toolName) {
+    App.colorWheel?.close();
     App.state.tool = toolName;
     bumpAdaptiveTool(toolName);
     App.canvas.refreshToolInteractivity();
@@ -220,21 +259,39 @@ App.ui = (function () {
     };
 
     if (tool === 'draw') {
+      const drawDotBtns = [];
+      const syncDrawDots = () => {
+        drawDotBtns.forEach(({ c, b }) => {
+          const active = App.state.drawColor.toLowerCase() === c.toLowerCase();
+          b.className = `w-6 h-6 rounded-full shrink-0 border-2 transition-transform ${
+            active ? 'scale-125 border-indigo-500 ring-2 ring-indigo-300' : 'border-zinc-300 dark:border-zinc-600'
+          }`;
+        });
+      };
+
+      content.appendChild(
+        makeRgbWheelBtn({
+          getHex: () => App.state.drawColor,
+          title: 'เลือกสีปากกา RGB แบบวงกลม',
+          onPick: (hex) => {
+            App.state.drawColor = hex;
+            syncDrawDots();
+          },
+        })
+      );
+
       App.CONFIG.DRAW_COLORS.forEach((c) => {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = `w-6 h-6 rounded-full shrink-0 border-2 transition-transform ${
-          App.state.drawColor === c
-            ? 'scale-125 border-indigo-500 ring-2 ring-indigo-300'
-            : 'border-zinc-300 dark:border-zinc-600'
-        }`;
         b.style.background = c;
         b.addEventListener('click', () => {
           App.state.drawColor = c;
           renderSubpanel();
         });
+        drawDotBtns.push({ c, b });
         content.appendChild(b);
       });
+      syncDrawDots();
 
       addDivider();
 
@@ -264,14 +321,9 @@ App.ui = (function () {
       undoBtn.addEventListener('click', () => App.history.undo());
       content.appendChild(undoBtn);
     } else if (tool === 'eraser') {
-      const label = document.createElement('span');
-      label.className = 'text-xs font-semibold text-zinc-500 px-1 shrink-0';
-      label.textContent = 'โหมดยางลบ:';
-      content.appendChild(label);
-
       [
-        { id: 'all', label: '🧽 ลบทุกอย่างที่แตะ' },
-        { id: 'stroke', label: '✏️ ลบเฉพาะเส้นวาด' },
+        { id: 'brush', label: '⭕ ลบตามวง' },
+        { id: 'object', label: '🗑️ ลบทั้งชิ้น' },
       ].forEach((m) => {
         const b = document.createElement('button');
         b.type = 'button';
@@ -284,10 +336,32 @@ App.ui = (function () {
         b.textContent = m.label;
         b.addEventListener('click', () => {
           App.state.eraserMode = m.id;
+          App.canvas.refreshToolInteractivity();
           renderSubpanel();
         });
         content.appendChild(b);
       });
+
+      if (App.state.eraserMode === 'brush') {
+        addDivider();
+        App.CONFIG.ERASER_SIZES.forEach((sz, idx) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.title = `ขนาดวงยางลบ ${sz}px`;
+          const dotSize = 8 + idx * 4;
+          b.className = `w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+            App.state.eraserSize === sz
+              ? 'bg-rose-100 dark:bg-rose-950 text-rose-600'
+              : 'hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
+          }`;
+          b.innerHTML = `<span class="rounded-full border-2 border-current" style="width:${dotSize}px; height:${dotSize}px;"></span>`;
+          b.addEventListener('click', () => {
+            App.state.eraserSize = sz;
+            renderSubpanel();
+          });
+          content.appendChild(b);
+        });
+      }
 
       addDivider();
 
@@ -300,25 +374,43 @@ App.ui = (function () {
     } else if (tool === 'note') {
       const label = document.createElement('span');
       label.className = 'text-xs font-semibold text-zinc-500 px-1 shrink-0';
-      label.textContent = 'เลือกสีโน้ต:';
+      label.textContent = 'สีโน้ต:';
       content.appendChild(label);
+
+      const noteDotBtns = [];
+      const syncNoteDots = () => {
+        noteDotBtns.forEach(({ c, b }) => {
+          const active = App.state.noteColor.toLowerCase() === c.note.toLowerCase();
+          b.className = `w-7 h-7 rounded-xl shrink-0 border-2 transition-transform ${
+            active ? 'scale-110 border-indigo-500 shadow-sm' : 'border-zinc-300/80 dark:border-zinc-700'
+          }`;
+        });
+      };
+
+      content.appendChild(
+        makeRgbWheelBtn({
+          getHex: () => App.state.noteColor,
+          title: 'เลือกสีโน้ต RGB แบบวงกลม',
+          onPick: (hex) => {
+            App.state.noteColor = hex;
+            syncNoteDots();
+          },
+        })
+      );
 
       App.CONFIG.NOTE_COLORS.forEach((c) => {
         const b = document.createElement('button');
         b.type = 'button';
         b.title = `สี${c.label}`;
-        b.className = `w-7 h-7 rounded-xl shrink-0 border-2 transition-transform ${
-          App.state.noteColor === c.note
-            ? 'scale-110 border-indigo-500 shadow-sm'
-            : 'border-zinc-300/80 dark:border-zinc-700'
-        }`;
         b.style.background = c.note;
         b.addEventListener('click', () => {
           App.state.noteColor = c.note;
           renderSubpanel();
         });
+        noteDotBtns.push({ c, b });
         content.appendChild(b);
       });
+      syncNoteDots();
     } else if (tool === 'sticker') {
       App.CONFIG.MEME_STICKERS.forEach((emoji) => {
         const b = document.createElement('button');

@@ -95,15 +95,25 @@ document.addEventListener('DOMContentLoaded', async () => {
     canvasContainer.focus({ preventScroll: true });
   }, { capture: true });
 
-  // ปิด Context Menu เมื่อคลิกนอกเมนูหรือเปลี่ยนขนาดจอ
+  // ปิด Context Menu และ Color Wheel เมื่อคลิกนอกเมนูหรือเปลี่ยนขนาดจอ
   document.addEventListener('click', (e) => {
     const menu = document.getElementById('context-menu');
     if (menu && !menu.contains(e.target)) {
       App.contextMenu.hide();
     }
+    const wheel = document.getElementById('color-wheel-popover');
+    if (wheel && !wheel.contains(e.target)) {
+      App.colorWheel.close();
+    }
   });
-  window.addEventListener('resize', App.contextMenu.hide);
-  window.addEventListener('blur', App.contextMenu.hide);
+  window.addEventListener('resize', () => {
+    App.contextMenu.hide();
+    App.colorWheel.close();
+  });
+  window.addEventListener('blur', () => {
+    App.contextMenu.hide();
+    App.colorWheel.close();
+  });
   document.getElementById('context-menu').addEventListener('contextmenu', (e) => e.preventDefault());
 
   // 7. คีย์ลัดทั้งหมด (ใช้ e.code รองรับทั้งคีย์บอร์ดไทยและอังกฤษ)
@@ -114,6 +124,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (e.key === 'Escape') {
       App.contextMenu.hide();
+      App.colorWheel.close();
       App.ui.closeNoteEditor();
       ['room-switcher-modal', 'nickname-modal', 'shop-modal', 'activity-modal'].forEach((id) => App.ui.closeModal(id));
       if (!isTyping) App.ui.setTool('select');

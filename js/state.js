@@ -30,7 +30,8 @@ window.App = window.App || {};
     tool: 'select', // 'select' | 'draw' | 'eraser' | 'note' | 'sticker' | 'chaos'
     drawColor: App.CONFIG.DRAW_COLORS[0],
     drawSize: 6,
-    eraserMode: 'all', // 'all' | 'stroke'
+    eraserMode: 'brush', // 'brush' (ลบตามวง) | 'object' (ลบทั้งชิ้น)
+    eraserSize: 24,
     noteColor: App.CONFIG.NOTE_COLORS[0].note,
     selectedSticker: App.CONFIG.MEME_STICKERS[0],
     selectedChaos: 'egg', // 'egg' | 'splat' | 'airhorn'

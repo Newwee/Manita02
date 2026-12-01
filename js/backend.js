@@ -9,6 +9,7 @@ App.backend = (function () {
   let bc = null;
   let lastCursorSent = 0;
   let heartbeatTimer = null;
+  let supportsExtendedTypes = true;
 
   async function init() {
     let cfg = { supabaseUrl: '', supabaseAnonKey: '' };
@@ -133,13 +134,13 @@ App.backend = (function () {
       .order('created_at', { ascending: true });
 
     const items = (rows || []).map((r) => ({
+      ...r.data,
       id: r.id,
-      type: r.type,
+      type: r.data?.actualType || r.type,
       author: r.author,
       createdAt: r.data?.createdAt || r.created_at,
       updatedAt: r.data?.updatedAt || r.updated_at,
       updatedBy: r.data?.updatedBy || r.author,
-      ...r.data,
     }));
     App.state.items = items;
     App.canvas.loadItems(items);
@@ -157,13 +158,13 @@ App.backend = (function () {
           if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
             const row = payload.new;
             const item = {
+              ...row.data,
               id: row.id,
-              type: row.type,
+              type: row.data?.actualType || row.type,
               author: row.author,
               createdAt: row.data?.createdAt || row.created_at,
               updatedAt: row.data?.updatedAt || row.updated_at,
               updatedBy: row.data?.updatedBy || row.author,
-              ...row.data,
             };
             syncStateItem(item);
             App.canvas.applyRemoteUpsert(item);
@@ -386,10 +387,16 @@ App.backend = (function () {
     }
   }
 
+  function toCompatibleDbType(type) {
+    if (supportsExtendedTypes) return type;
+    return type === 'stroke' || type === 'eraser_stroke' ? 'stroke' : 'note';
+  }
+
   async function saveItem(item, actionLabel = 'SAVE_ITEM') {
     if (App.state.isLocked) return;
     const enriched = {
       ...item,
+      actualType: item.type,
       createdAt: item.createdAt || Date.now(),
       updatedAt: item.updatedAt || Date.now(),
       updatedBy: item.updatedBy || App.state.nickname,
@@ -399,17 +406,30 @@ App.backend = (function () {
 
     if (App.state.backendMode === 'supabase' && sb) {
       const { id, type, author, ...data } = enriched;
-      const { error } = await sb.from('canvas_items').upsert({
+      let payload = {
         id,
         room_slug: App.state.roomSlug,
-        type,
+        type: toCompatibleDbType(type),
         author: author || App.state.nickname,
         data,
         updated_at: new Date().toISOString(),
-      });
+      };
+
+      let { error } = await sb.from('canvas_items').upsert(payload);
+
+      // Fallback อัตโนมัติหากตารางใน Supabase ยังใช้ CHECK constraint เดิม ('note' | 'stroke')
+      if (error && (error.code === '23514' || /type_check/i.test(error.message || ''))) {
+        supportsExtendedTypes = false;
+        payload = { ...payload, type: toCompatibleDbType(type) };
+        ({ error } = await sb.from('canvas_items').upsert(payload));
+      }
+
       if (error) {
-        App.ui.showToast('บันทึกข้อมูลไม่สำเร็จ (ห้องอาจหมดอายุแล้ว)');
-        App.inspector.logEvent('DB_ERROR', { message: error.message });
+        const msg = /row-level security/i.test(error.message || '')
+          ? 'ห้องนี้หมดอายุแล้ว ไม่สามารถบันทึกได้'
+          : `บันทึกข้อมูลไม่สำเร็จ: ${error.message}`;
+        App.ui.showToast('⚠️', msg);
+        App.inspector.logEvent('DB_ERROR', { code: error.code, message: error.message });
         return;
       }
     } else {

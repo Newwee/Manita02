@@ -9,6 +9,7 @@ Real-time collaborative infinite whiteboard — no login, no password, direct ro
 - `js/config.js` — Colors, brush sizes, meme stickers, chaos modes
 - `js/state.js` — Client state & session persistence
 - `js/audio.js` — Web Audio API sound effects (pop, erase, splat, airhorn, success)
+- `js/colorwheel.js` — Circular HSV/RGB color wheel picker popover
 - `js/backend.js` — Supabase Realtime + Postgres sync (with automatic `localStorage` + `BroadcastChannel` multi-tab fallback)
 - `js/canvas.js` — Konva canvas, sticky notes, freehand drawing, eraser, stickers, chaos effects, zoom/pan, pinch-to-zoom, PNG export
 - `js/presence.js` — Real-time user cursors, online counter, and 24h room expiration countdown

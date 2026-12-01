@@ -138,6 +138,27 @@ App.contextMenu = (function () {
         });
         dotsWrap.appendChild(dot);
       });
+
+      const rgbBtn = document.createElement('button');
+      rgbBtn.type = 'button';
+      rgbBtn.title = 'เลือกสี RGB แบบวงกลม';
+      rgbBtn.disabled = locked;
+      rgbBtn.className = 'h-4 w-4 rounded-full border border-white dark:border-zinc-700 shadow-sm hover:scale-110 transition';
+      rgbBtn.style.background = 'conic-gradient(#ef4444, #eab308, #22c55e, #06b6d4, #3b82f6, #ec4899, #ef4444)';
+      rgbBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const curHex = item.type === 'note' ? (item.bgColor || '#fef08a') : (item.strokeColor || '#ef4444');
+        const anchor = rgbBtn.getBoundingClientRect();
+        hide();
+        App.colorWheel.open({
+          initialHex: curHex,
+          anchorEl: { getBoundingClientRect: () => anchor },
+          onChange: (hex) => {
+            App.canvas.changeItemColor(item.id, { label: hex, note: hex, stroke: hex });
+          },
+        });
+      });
+      dotsWrap.appendChild(rgbBtn);
       colorRow.appendChild(dotsWrap);
       el.appendChild(colorRow);
       el.appendChild(makeDivider());

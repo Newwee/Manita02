@@ -1,18 +1,20 @@
 /**
- * canvas.js — กระดาน Konva แบบ Real-time (วาดเส้น, ยางลบ, โน้ต, สติกเกอร์, ป่วนบอร์ด, คลิกขวา, Undo/Redo)
+ * canvas.js — กระดาน Konva แบบ Real-time (วาดเส้น, ยางลบตามวง/ลบทั้งชิ้น, โน้ต, สติกเกอร์, ป่วนบอร์ด, คลิกขวา, Undo/Redo)
  */
 window.App = window.App || {};
 
 App.canvas = (function () {
   let stage;
-  let mainLayer;
-  let chaosLayer;
+  let objectsLayer; // โน้ต, สติกเกอร์, ไอเทมป่วน
+  let drawLayer;    // เส้นวาด + เส้นยางลบ destination-out
+  let uiLayer;      // Transformer + เอฟเฟกต์แตรลม
   let transformer;
 
   let isDrawing = false;
   let currentLine = null;
 
   let isErasing = false;
+  let currentEraserLine = null;
   let eraseBatch = [];
   let erasedIdsInStroke = new Set();
 
@@ -27,10 +29,13 @@ App.canvas = (function () {
       draggable: true,
     });
 
-    mainLayer = new Konva.Layer();
-    chaosLayer = new Konva.Layer();
-    stage.add(mainLayer);
-    stage.add(chaosLayer);
+    objectsLayer = new Konva.Layer();
+    drawLayer = new Konva.Layer();
+    uiLayer = new Konva.Layer();
+
+    stage.add(objectsLayer);
+    stage.add(drawLayer);
+    stage.add(uiLayer);
 
     transformer = new Konva.Transformer({
       borderStroke: '#6366f1',
@@ -43,7 +48,7 @@ App.canvas = (function () {
       rotateAnchorOffset: 24,
       enabledAnchors: ['top-left', 'top-right', 'bottom-left', 'bottom-right'],
     });
-    mainLayer.add(transformer);
+    uiLayer.add(transformer);
 
     window.addEventListener('resize', () => {
       stage.width(window.innerWidth);
@@ -57,6 +62,11 @@ App.canvas = (function () {
 
   function clone(obj) {
     return JSON.parse(JSON.stringify(obj));
+  }
+
+  function findNodeById(id) {
+    if (!id) return null;
+    return objectsLayer.findOne('#' + id) || drawLayer.findOne('#' + id);
   }
 
   function getRelativePos() {
@@ -81,6 +91,29 @@ App.canvas = (function () {
     if (el) el.textContent = `${getZoomPercent()}%`;
   }
 
+  function updateEraserCursor(clientX, clientY, visible) {
+    const ring = document.getElementById('eraser-cursor');
+    if (!ring) return;
+
+    const shouldShow =
+      visible &&
+      App.state.tool === 'eraser' &&
+      App.state.eraserMode === 'brush' &&
+      !App.state.isLocked;
+
+    if (!shouldShow || clientX == null || clientY == null) {
+      ring.classList.add('hidden');
+      return;
+    }
+
+    const sizePx = Math.max(8, App.state.eraserSize * (stage ? stage.scaleX() : 1));
+    ring.style.width = `${sizePx}px`;
+    ring.style.height = `${sizePx}px`;
+    ring.style.left = `${clientX}px`;
+    ring.style.top = `${clientY}px`;
+    ring.classList.remove('hidden');
+  }
+
   function resetViewport() {
     if (!stage) return;
     stage.to({
@@ -99,7 +132,7 @@ App.canvas = (function () {
         App.presence.renderCursors();
       },
     });
-    App.ui.showToast('🔍 รีเซ็ตมุมมองเป็น 100% แล้ว');
+    App.ui.showToast('🔍', 'รีเซ็ตมุมมองเป็น 100% แล้ว');
   }
 
   function getDistance(p1, p2) {
@@ -113,7 +146,12 @@ App.canvas = (function () {
   function resolveItemNodeFromTarget(target) {
     if (!target || target === stage) return null;
     let node = target;
-    while (node && node.getParent && node.getParent() !== mainLayer) {
+    while (
+      node &&
+      node.getParent &&
+      node.getParent() !== objectsLayer &&
+      node.getParent() !== drawLayer
+    ) {
       node = node.getParent();
     }
     if (!node || node === transformer) {
@@ -127,24 +165,24 @@ App.canvas = (function () {
     if (!id) {
       transformer.nodes([]);
       App.ui.updateDeleteBtn(false);
-      mainLayer.batchDraw();
+      uiLayer.batchDraw();
       App.ui.renderSubpanel();
       return;
     }
-    const node = mainLayer.findOne('#' + id);
+    const node = findNodeById(id);
     const item = getItemById(id);
-    if (node && item && !item.locked && !App.state.isLocked) {
+    if (node && item && !item.locked && !App.state.isLocked && item.type !== 'eraser_stroke') {
       transformer.nodes([node]);
       App.ui.updateDeleteBtn(true);
     } else {
       transformer.nodes([]);
       App.ui.updateDeleteBtn(false);
     }
-    mainLayer.batchDraw();
+    uiLayer.batchDraw();
     App.ui.renderSubpanel();
   }
 
-  function eraseAtPointer() {
+  function eraseObjectAtPointer() {
     if (App.state.isLocked) return;
     const pointer = stage.getPointerPosition();
     if (!pointer) return;
@@ -155,13 +193,11 @@ App.canvas = (function () {
     const id = node.id();
     if (!id || erasedIdsInStroke.has(id)) return;
     const item = getItemById(id);
-    if (!item) return;
-
-    if (App.state.eraserMode === 'stroke' && item.type !== 'stroke') return;
+    if (!item || item.type === 'eraser_stroke') return;
 
     if (item.locked) {
       erasedIdsInStroke.add(id);
-      App.ui.showToast('🔒 โน้ตนี้ถูกปักหมุด VIP ไว้ ลบไม่ได้');
+      App.ui.showToast('🔒', 'โน้ตนี้ถูกปักหมุด VIP ไว้ ลบไม่ได้');
       return;
     }
 
@@ -170,8 +206,9 @@ App.canvas = (function () {
     if (App.state.selectedItemId === id) {
       setSelectedItem(null);
     }
+    const parentLayer = node.getLayer();
     node.destroy();
-    mainLayer.batchDraw();
+    parentLayer?.batchDraw();
     App.audio.playErase();
     App.backend.deleteItem(id, 'ERASE_ITEM');
   }
@@ -181,6 +218,10 @@ App.canvas = (function () {
       App.presence.renderCursors();
     });
 
+    stage.on('mouseleave', () => {
+      updateEraserCursor(null, null, false);
+    });
+
     stage.on('contextmenu', (e) => {
       e.evt.preventDefault();
       if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
@@ -188,17 +229,19 @@ App.canvas = (function () {
       }
       isDrawing = false;
       isErasing = false;
+      updateEraserCursor(null, null, false);
 
       const worldPos = getRelativePos();
       let targetNode = resolveItemNodeFromTarget(e.target);
       if (!targetNode && stage.getPointerPosition()) {
-        // หากอยู่โหมดวาด/ยางลบ ให้ลองตรวจจาก intersection เผื่อคลิกขวาโดนวัตถุ
         const prevStates = [];
-        mainLayer.getChildren((n) => n !== transformer).forEach((n) => {
-          if (!n.listening()) {
-            prevStates.push(n);
-            n.listening(true);
-          }
+        [objectsLayer, drawLayer].forEach((lyr) => {
+          lyr.getChildren().forEach((n) => {
+            if (n.name() !== 'eraser-stroke' && !n.listening()) {
+              prevStates.push(n);
+              n.listening(true);
+            }
+          });
         });
         const hit = stage.getIntersection(stage.getPointerPosition());
         targetNode = resolveItemNodeFromTarget(hit);
@@ -229,6 +272,7 @@ App.canvas = (function () {
       if (e.evt.touches && e.evt.touches.length > 1) {
         isDrawing = false;
         isErasing = false;
+        updateEraserCursor(null, null, false);
         return;
       }
 
@@ -254,12 +298,30 @@ App.canvas = (function () {
           points: [pos.x, pos.y],
           listening: false,
         });
-        mainLayer.add(currentLine);
+        drawLayer.add(currentLine);
       } else if (tool === 'eraser') {
         isErasing = true;
-        eraseBatch = [];
-        erasedIdsInStroke = new Set();
-        eraseAtPointer();
+        const pt = e.evt.touches ? e.evt.touches[0] : e.evt;
+        if (pt) updateEraserCursor(pt.clientX, pt.clientY, true);
+
+        if (App.state.eraserMode === 'brush') {
+          currentEraserLine = new Konva.Line({
+            stroke: '#000000',
+            strokeWidth: App.state.eraserSize,
+            globalCompositeOperation: 'destination-out',
+            lineCap: 'round',
+            lineJoin: 'round',
+            tension: 0.35,
+            points: [pos.x, pos.y],
+            listening: false,
+          });
+          drawLayer.add(currentEraserLine);
+          drawLayer.batchDraw();
+        } else {
+          eraseBatch = [];
+          erasedIdsInStroke = new Set();
+          eraseObjectAtPointer();
+        }
       } else if (tool === 'note' && e.target === stage) {
         const item = createStickyNote('แตะ 2 ครั้งเพื่อพิมพ์...', pos.x - 95, pos.y - 80);
         App.ui.setTool('select');
@@ -278,6 +340,7 @@ App.canvas = (function () {
       const touches = e.evt.touches;
       if (touches && touches.length === 2) {
         e.evt.preventDefault();
+        updateEraserCursor(null, null, false);
         const p1 = { x: touches[0].clientX, y: touches[0].clientY };
         const p2 = { x: touches[1].clientX, y: touches[1].clientY };
 
@@ -311,20 +374,30 @@ App.canvas = (function () {
         return;
       }
 
+      const pt = touches ? touches[0] : e.evt;
+      if (pt) {
+        updateEraserCursor(pt.clientX, pt.clientY, true);
+      }
+
       const pos = getRelativePos();
       if (pos) {
         App.backend.sendCursor(pos.x, pos.y);
       }
 
       if (isErasing && App.state.tool === 'eraser') {
-        eraseAtPointer();
+        if (App.state.eraserMode === 'brush' && currentEraserLine && pos) {
+          currentEraserLine.points(currentEraserLine.points().concat([pos.x, pos.y]));
+          drawLayer.batchDraw();
+        } else if (App.state.eraserMode === 'object') {
+          eraseObjectAtPointer();
+        }
         return;
       }
 
       if (!isDrawing || !currentLine || App.state.tool !== 'draw') return;
       if (!pos) return;
       currentLine.points(currentLine.points().concat([pos.x, pos.y]));
-      mainLayer.batchDraw();
+      drawLayer.batchDraw();
     });
 
     stage.on('mouseup touchend', () => {
@@ -333,12 +406,47 @@ App.canvas = (function () {
 
       if (isErasing) {
         isErasing = false;
-        if (eraseBatch.length > 0) {
+        if (App.state.eraserMode === 'brush' && currentEraserLine) {
+          const pts = currentEraserLine.points();
+          currentEraserLine.destroy();
+          currentEraserLine = null;
+
+          if (pts.length >= 2 && !App.state.isLocked) {
+            const now = Date.now();
+            const finalPts =
+              pts.length === 2
+                ? [Math.round(pts[0] * 10) / 10, Math.round(pts[1] * 10) / 10, Math.round((pts[0] + 0.1) * 10) / 10, Math.round((pts[1] + 0.1) * 10) / 10]
+                : pts.map((v) => Math.round(v * 10) / 10);
+
+            const item = {
+              id: 'eraser_' + now + '_' + Math.random().toString(36).substring(2, 6),
+              type: 'eraser_stroke',
+              author: App.state.nickname,
+              updatedBy: App.state.nickname,
+              createdAt: now,
+              updatedAt: now,
+              lastAction: 'ลบตามวงยางลบ',
+              points: finalPts,
+              strokeWidth: App.state.eraserSize,
+              x: 0,
+              y: 0,
+              rotation: 0,
+              scaleX: 1,
+              scaleY: 1,
+            };
+            renderEraserStrokeNode(item);
+            App.audio.playErase();
+            App.history.push({ type: 'add', before: null, after: item, label: 'ลบตามวงยางลบ' });
+            App.backend.saveItem(item, 'ERASE_BRUSH');
+          } else {
+            drawLayer.batchDraw();
+          }
+        } else if (eraseBatch.length > 0) {
           App.history.push({
             type: 'delete',
             before: eraseBatch,
             after: null,
-            label: `ยางลบ (${eraseBatch.length} ชิ้น)`,
+            label: `ลบทั้งชิ้น (${eraseBatch.length} ชิ้น)`,
           });
         }
         eraseBatch = [];
@@ -374,7 +482,7 @@ App.canvas = (function () {
           App.history.push({ type: 'add', before: null, after: item, label: 'วาดเส้น' });
           App.backend.saveItem(item, 'COMMIT_STROKE');
         } else {
-          mainLayer.batchDraw();
+          drawLayer.batchDraw();
         }
       }
     });
@@ -398,6 +506,7 @@ App.canvas = (function () {
         y: pointer.y - mousePointTo.y * newScale,
       });
       updateZoomDisplay();
+      updateEraserCursor(e.evt.clientX, e.evt.clientY, true);
       App.presence.renderCursors();
     });
   }
@@ -458,7 +567,7 @@ App.canvas = (function () {
     const noteW = 190;
     const noteH = 160;
     const isSelect = App.state.tool === 'select';
-    const isEraser = App.state.tool === 'eraser';
+    const isObjEraser = App.state.tool === 'eraser' && App.state.eraserMode === 'object';
     const canDrag = isSelect && !App.state.isLocked && !item.locked;
 
     const group = new Konva.Group({
@@ -469,7 +578,7 @@ App.canvas = (function () {
       scaleX: item.scaleX ?? 1,
       scaleY: item.scaleY ?? 1,
       draggable: canDrag,
-      listening: isSelect || isEraser,
+      listening: isSelect || isObjEraser,
       name: 'sticky-note',
     });
 
@@ -520,8 +629,7 @@ App.canvas = (function () {
     });
 
     group.add(rect, bodyText, authorTag, pinIcon);
-    mainLayer.add(group);
-    transformer.moveToTop();
+    objectsLayer.add(group);
 
     if (animate) {
       group.scale({ x: (item.scaleX ?? 1) * 0.72, y: (item.scaleY ?? 1) * 0.72 });
@@ -534,7 +642,7 @@ App.canvas = (function () {
         easing: Konva.Easings.BackEaseOut,
       });
     } else {
-      mainLayer.batchDraw();
+      objectsLayer.batchDraw();
     }
 
     group.on('click tap', (e) => {
@@ -555,7 +663,7 @@ App.canvas = (function () {
 
   function renderStrokeNode(item) {
     const isSelect = App.state.tool === 'select';
-    const isEraser = App.state.tool === 'eraser';
+    const isObjEraser = App.state.tool === 'eraser' && App.state.eraserMode === 'object';
     const line = new Konva.Line({
       id: item.id,
       points: item.points || [],
@@ -566,18 +674,18 @@ App.canvas = (function () {
       rotation: item.rotation ?? 0,
       scaleX: item.scaleX ?? 1,
       scaleY: item.scaleY ?? 1,
+      globalCompositeOperation: 'source-over',
       lineCap: 'round',
       lineJoin: 'round',
       tension: 0.45,
       hitStrokeWidth: 18,
       draggable: isSelect && !App.state.isLocked,
-      listening: isSelect || isEraser,
+      listening: isSelect || isObjEraser,
       name: 'stroke-line',
     });
 
-    mainLayer.add(line);
-    transformer.moveToTop();
-    mainLayer.batchDraw();
+    drawLayer.add(line);
+    drawLayer.batchDraw();
 
     line.on('click tap', (e) => {
       if (e.evt.button === 2) return;
@@ -589,9 +697,33 @@ App.canvas = (function () {
     attachTransformListeners(line, item.id, 'ย้าย/ปรับขนาดเส้น', 'COMMIT_MOVE_STROKE');
   }
 
+  function renderEraserStrokeNode(item) {
+    const line = new Konva.Line({
+      id: item.id,
+      points: item.points || [],
+      stroke: '#000000',
+      strokeWidth: item.strokeWidth || 24,
+      x: item.x ?? 0,
+      y: item.y ?? 0,
+      rotation: item.rotation ?? 0,
+      scaleX: item.scaleX ?? 1,
+      scaleY: item.scaleY ?? 1,
+      globalCompositeOperation: 'destination-out',
+      lineCap: 'round',
+      lineJoin: 'round',
+      tension: 0.35,
+      draggable: false,
+      listening: false,
+      name: 'eraser-stroke',
+    });
+
+    drawLayer.add(line);
+    drawLayer.batchDraw();
+  }
+
   function renderStickerNode(item, animate = false) {
     const isSelect = App.state.tool === 'select';
-    const isEraser = App.state.tool === 'eraser';
+    const isObjEraser = App.state.tool === 'eraser' && App.state.eraserMode === 'object';
     const sticker = new Konva.Text({
       id: item.id,
       x: item.x ?? 0,
@@ -602,15 +734,14 @@ App.canvas = (function () {
       scaleX: item.scaleX ?? 1,
       scaleY: item.scaleY ?? 1,
       draggable: isSelect && !App.state.isLocked,
-      listening: isSelect || isEraser,
+      listening: isSelect || isObjEraser,
       shadowColor: 'rgba(0,0,0,0.2)',
       shadowBlur: 8,
       shadowOffset: { x: 0, y: 4 },
       name: 'meme-sticker',
     });
 
-    mainLayer.add(sticker);
-    transformer.moveToTop();
+    objectsLayer.add(sticker);
 
     if (animate) {
       sticker.scale({ x: 0.5, y: 0.5 });
@@ -621,7 +752,7 @@ App.canvas = (function () {
         easing: Konva.Easings.BackEaseOut,
       });
     } else {
-      mainLayer.batchDraw();
+      objectsLayer.batchDraw();
     }
 
     sticker.on('click tap', (e) => {
@@ -636,7 +767,7 @@ App.canvas = (function () {
 
   function renderChaosNode(item, animate = false) {
     const isSelect = App.state.tool === 'select';
-    const isEraser = App.state.tool === 'eraser';
+    const isObjEraser = App.state.tool === 'eraser' && App.state.eraserMode === 'object';
     const group = new Konva.Group({
       id: item.id,
       x: item.x ?? 0,
@@ -645,13 +776,12 @@ App.canvas = (function () {
       scaleX: item.scaleX ?? 1,
       scaleY: item.scaleY ?? 1,
       draggable: isSelect && !App.state.isLocked,
-      listening: isSelect || isEraser,
+      listening: isSelect || isObjEraser,
       name: 'chaos-item',
     });
 
     if (item.chaosType === 'egg') {
-      const lobes = item.lobes || [];
-      lobes.forEach((l) => {
+      (item.lobes || []).forEach((l) => {
         group.add(new Konva.Circle({ x: l.dx, y: l.dy, radius: l.r, fill: '#fefce8', opacity: 0.94 }));
       });
       group.add(new Konva.Circle({ x: 0, y: 0, radius: 22, fill: '#fefce8' }));
@@ -674,8 +804,7 @@ App.canvas = (function () {
       });
     }
 
-    mainLayer.add(group);
-    transformer.moveToTop();
+    objectsLayer.add(group);
 
     if (animate) {
       group.scale({ x: 0.25, y: 0.25 });
@@ -686,7 +815,7 @@ App.canvas = (function () {
         easing: Konva.Easings.BackEaseOut,
       });
     } else {
-      mainLayer.batchDraw();
+      objectsLayer.batchDraw();
     }
 
     group.on('click tap', (e) => {
@@ -708,7 +837,7 @@ App.canvas = (function () {
     actionLabel = 'แปะโน้ต'
   ) {
     if (App.state.isLocked) {
-      App.ui.showToast('🔒 ห้องหมดเวลาแล้ว ไม่สามารถเพิ่มโน้ตได้');
+      App.ui.showToast('🔒', 'ห้องหมดเวลาแล้ว ไม่สามารถเพิ่มโน้ตได้');
       return null;
     }
     const now = Date.now();
@@ -743,7 +872,7 @@ App.canvas = (function () {
 
   function createSticker(emoji = App.state.selectedSticker, worldX, worldY) {
     if (App.state.isLocked) {
-      App.ui.showToast('🔒 ห้องหมดเวลาแล้ว');
+      App.ui.showToast('🔒', 'ห้องหมดเวลาแล้ว');
       return null;
     }
     const now = Date.now();
@@ -802,7 +931,7 @@ App.canvas = (function () {
           opacity: 0.9,
           listening: false,
         });
-        chaosLayer.add(ring);
+        uiLayer.add(ring);
         ring.to({
           radius: 190,
           strokeWidth: 1,
@@ -817,7 +946,7 @@ App.canvas = (function () {
 
   function triggerChaos(worldX, worldY, mode = App.state.selectedChaos) {
     if (App.state.isLocked) {
-      App.ui.showToast('🔒 ห้องหมดเวลาแล้ว');
+      App.ui.showToast('🔒', 'ห้องหมดเวลาแล้ว');
       return;
     }
 
@@ -831,7 +960,7 @@ App.canvas = (function () {
     if (mode === 'airhorn') {
       playAirhornEffect(cx, cy);
       App.backend.sendChaosShake(cx, cy);
-      App.ui.showToast('📢 ปู๊นนนน! กดแตรลมป่วนทั้งห้อง');
+      App.ui.showToast('📢', 'ปู๊นนนน! กดแตรลมป่วนทั้งห้อง');
       return;
     }
 
@@ -909,19 +1038,22 @@ App.canvas = (function () {
   function renderNodeByType(item) {
     if (item.type === 'note') renderNoteNode(item);
     else if (item.type === 'stroke') renderStrokeNode(item);
+    else if (item.type === 'eraser_stroke') renderEraserStrokeNode(item);
     else if (item.type === 'sticker') renderStickerNode(item);
     else if (item.type === 'chaos') renderChaosNode(item);
   }
 
   function loadItems(items) {
     setSelectedItem(null);
-    mainLayer.getChildren((node) => node !== transformer).forEach((node) => node.destroy());
+    objectsLayer.destroyChildren();
+    drawLayer.destroyChildren();
     (items || []).forEach((item) => renderNodeByType(item));
-    mainLayer.draw();
+    objectsLayer.draw();
+    drawLayer.draw();
   }
 
   function applyLocalSnapshot(item) {
-    const existing = mainLayer.findOne('#' + item.id);
+    const existing = findNodeById(item.id);
     if (!existing) {
       renderNodeByType(item);
       return;
@@ -930,7 +1062,7 @@ App.canvas = (function () {
   }
 
   function applyRemoteUpsert(item) {
-    const existing = mainLayer.findOne('#' + item.id);
+    const existing = findNodeById(item.id);
     if (!existing) {
       renderNodeByType(item);
       return;
@@ -952,51 +1084,78 @@ App.canvas = (function () {
       if (item.locked && App.state.selectedItemId === item.id) {
         setSelectedItem(null);
       }
+      objectsLayer.batchDraw();
     } else if (item.type === 'stroke') {
       if (item.strokeColor && existing.stroke() !== item.strokeColor) {
         existing.stroke(item.strokeColor);
       }
+      drawLayer.batchDraw();
     } else if (item.type === 'sticker') {
       if (item.emoji && existing.text() !== item.emoji) {
         existing.text(item.emoji);
       }
+      objectsLayer.batchDraw();
+    } else {
+      objectsLayer.batchDraw();
     }
-    mainLayer.batchDraw();
   }
 
   function applyRemoteDelete(id) {
-    const existing = mainLayer.findOne('#' + id);
+    const existing = findNodeById(id);
     if (existing) {
       if (App.state.selectedItemId === id) {
         setSelectedItem(null);
       }
+      const parentLayer = existing.getLayer();
       existing.destroy();
-      mainLayer.batchDraw();
+      parentLayer?.batchDraw();
     }
   }
 
   function refreshToolInteractivity() {
-    if (!stage || !mainLayer) return;
+    if (!stage || !objectsLayer || !drawLayer) return;
     const tool = App.state.tool;
     const isSelect = tool === 'select';
-    const isEraser = tool === 'eraser';
+    const isObjEraser = tool === 'eraser' && App.state.eraserMode === 'object';
+    const isBrushEraser = tool === 'eraser' && App.state.eraserMode === 'brush';
 
     stage.draggable(isSelect);
     const container = document.getElementById('canvas-container');
     if (container) {
-      container.style.cursor = isSelect ? 'grab' : isEraser ? 'cell' : 'crosshair';
+      container.style.cursor = isSelect
+        ? 'grab'
+        : isBrushEraser
+          ? 'none'
+          : isObjEraser
+            ? 'cell'
+            : 'crosshair';
+    }
+    if (!isBrushEraser) {
+      updateEraserCursor(null, null, false);
     }
 
     if (!isSelect) {
       setSelectedItem(null);
     }
 
-    mainLayer.getChildren((node) => node !== transformer).forEach((node) => {
+    objectsLayer.getChildren().forEach((node) => {
       const item = getItemById(node.id());
-      node.listening(isSelect || isEraser);
+      node.listening(isSelect || isObjEraser);
       node.draggable(isSelect && !App.state.isLocked && !(item && item.locked));
     });
-    mainLayer.batchDraw();
+
+    drawLayer.getChildren().forEach((node) => {
+      if (node.name() === 'eraser-stroke') {
+        node.listening(false);
+        node.draggable(false);
+      } else {
+        node.listening(isSelect || isObjEraser);
+        node.draggable(isSelect && !App.state.isLocked);
+      }
+    });
+
+    objectsLayer.batchDraw();
+    drawLayer.batchDraw();
   }
 
   function getItemById(id) {
@@ -1031,7 +1190,7 @@ App.canvas = (function () {
     if (App.state.isLocked) return;
     if (!App.state.isVip) {
       App.ui.openShopModal();
-      App.ui.showToast('👑 อัปเกรด VIP เพื่อปลดล็อกการปักหมุดโน้ตห้ามลบ!');
+      App.ui.showToast('👑', 'อัปเกรด VIP เพื่อปลดล็อกการปักหมุดโน้ตห้ามลบ!');
       return false;
     }
     const current = getItemById(id);
@@ -1049,13 +1208,13 @@ App.canvas = (function () {
     App.history.push({ type: 'update', before: beforeSnap, after: updated, label: updated.lastAction });
     App.backend.saveItem(updated, 'TOGGLE_PIN');
     App.ui.renderSubpanel();
-    App.ui.showToast(nextLocked ? '📌 ปักหมุดโน้ตเรียบร้อยแล้ว' : '🔓 ปลดหมุดโน้ตแล้ว');
+    App.ui.showToast(nextLocked ? '📌' : '🔓', nextLocked ? 'ปักหมุดโน้ตเรียบร้อยแล้ว' : 'ปลดหมุดโน้ตแล้ว');
     return true;
   }
 
   function changeItemColor(id, colorObj) {
     if (App.state.isLocked) {
-      App.ui.showToast('🔒 ห้องหมดเวลาแล้ว');
+      App.ui.showToast('🔒', 'ห้องหมดเวลาแล้ว');
       return;
     }
     const current = getItemById(id);
@@ -1066,7 +1225,7 @@ App.canvas = (function () {
       ...current,
       updatedBy: App.state.nickname,
       updatedAt: Date.now(),
-      lastAction: `เปลี่ยนสี (${colorObj.label})`,
+      lastAction: `เปลี่ยนสี (${colorObj.label || colorObj.note || colorObj.stroke})`,
     };
     if (current.type === 'note') {
       updated.bgColor = colorObj.note;
@@ -1077,36 +1236,36 @@ App.canvas = (function () {
     applyRemoteUpsert(updated);
     App.history.push({ type: 'update', before: beforeSnap, after: updated, label: 'เปลี่ยนสี' });
     App.backend.saveItem(updated, 'CHANGE_COLOR');
-    App.ui.showToast(`🎨 เปลี่ยนเป็นสี${colorObj.label}แล้ว`);
+    App.ui.showToast('🎨', `เปลี่ยนสีเรียบร้อยแล้ว`);
   }
 
   function bringToFront(id) {
-    const node = mainLayer.findOne('#' + id);
+    const node = findNodeById(id);
     if (!node) return;
+    const parentLayer = node.getLayer();
     node.moveToTop();
-    transformer.moveToTop();
-    mainLayer.draw();
-    App.ui.showToast('⬆️ นำมาไว้ด้านหน้าแล้ว');
+    parentLayer?.draw();
+    App.ui.showToast('⬆️', 'นำมาไว้ด้านหน้าแล้ว');
   }
 
   function sendToBack(id) {
-    const node = mainLayer.findOne('#' + id);
+    const node = findNodeById(id);
     if (!node) return;
+    const parentLayer = node.getLayer();
     node.moveToBottom();
-    transformer.moveToTop();
-    mainLayer.draw();
-    App.ui.showToast('⬇️ ส่งไปด้านหลังแล้ว');
+    parentLayer?.draw();
+    App.ui.showToast('⬇️', 'ส่งไปด้านหลังแล้ว');
   }
 
   function copyItem(itemId) {
     const target = itemId ? getItemById(itemId) : getSelectedItem();
-    if (!target) {
-      App.ui.showToast('คลิกเลือกโน้ต สติกเกอร์ หรือเส้นวาดก่อนคัดลอก (Ctrl+C)');
+    if (!target || target.type === 'eraser_stroke') {
+      App.ui.showToast('📋', 'คลิกเลือกโน้ต สติกเกอร์ หรือเส้นวาดก่อนคัดลอก (Ctrl+C)');
       return false;
     }
     App.state.clipboard = clone(target);
     App.state.pasteCount = 0;
-    App.ui.showToast('📋 คัดลอกแล้ว (กด Ctrl+V เพื่อวาง)');
+    App.ui.showToast('📋', 'คัดลอกแล้ว (กด Ctrl+V เพื่อวาง)');
     return true;
   }
 
@@ -1115,7 +1274,7 @@ App.canvas = (function () {
     const target = getItemById(id);
     if (!target) return;
     if (target.locked) {
-      App.ui.showToast('🔒 โน้ตนี้ถูกปักหมุด VIP ไว้ ไม่สามารถลบได้');
+      App.ui.showToast('🔒', 'โน้ตนี้ถูกปักหมุด VIP ไว้ ไม่สามารถลบได้');
       return;
     }
     const snap = clone(target);
@@ -1126,22 +1285,22 @@ App.canvas = (function () {
 
   function cutItem(itemId) {
     if (App.state.isLocked) {
-      App.ui.showToast('🔒 ห้องหมดเวลาแล้ว');
+      App.ui.showToast('🔒', 'ห้องหมดเวลาแล้ว');
       return false;
     }
     const target = itemId ? getItemById(itemId) : getSelectedItem();
-    if (!target) {
-      App.ui.showToast('คลิกเลือกวัตถุก่อนตัด (Ctrl+X)');
+    if (!target || target.type === 'eraser_stroke') {
+      App.ui.showToast('✂️', 'คลิกเลือกวัตถุก่อนตัด (Ctrl+X)');
       return false;
     }
     if (target.locked) {
-      App.ui.showToast('🔒 โน้ตนี้ถูกปักหมุด VIP ไว้ ตัดไม่ได้');
+      App.ui.showToast('🔒', 'โน้ตนี้ถูกปักหมุด VIP ไว้ ตัดไม่ได้');
       return false;
     }
     App.state.clipboard = clone(target);
     App.state.pasteCount = 0;
     deleteById(target.id, 'ตัดรายการ', 'CUT_ITEM');
-    App.ui.showToast('✂️ ตัดรายการแล้ว (กด Ctrl+V เพื่อวาง)');
+    App.ui.showToast('✂️', 'ตัดรายการแล้ว (กด Ctrl+V เพื่อวาง)');
     return true;
   }
 
@@ -1163,18 +1322,17 @@ App.canvas = (function () {
 
   function pasteItem(targetWorldPos = null, actionCode = 'PASTE_ITEM', actionLabel = 'วางวัตถุ') {
     if (App.state.isLocked) {
-      App.ui.showToast('🔒 ห้องหมดเวลาแล้ว');
+      App.ui.showToast('🔒', 'ห้องหมดเวลาแล้ว');
       return false;
     }
     if (!App.state.clipboard) {
-      App.ui.showToast('ยังไม่มีรายการที่คัดลอก (กด Ctrl+C ที่วัตถุก่อน)');
+      App.ui.showToast('📋', 'ยังไม่มีรายการที่คัดลอก (กด Ctrl+C ที่วัตถุก่อน)');
       return false;
     }
 
     const src = clone(App.state.clipboard);
     const now = Date.now();
-    const prefix = `${src.type}_`;
-    const id = prefix + now + '_' + Math.random().toString(36).substring(2, 6);
+    const id = `${src.type}_` + now + '_' + Math.random().toString(36).substring(2, 6);
 
     let nextX = src.x || 0;
     let nextY = src.y || 0;
@@ -1222,14 +1380,14 @@ App.canvas = (function () {
     App.audio.playPop();
     App.history.push({ type: 'add', before: null, after: item, label: actionLabel });
     App.backend.saveItem(item, actionCode);
-    App.ui.showToast(actionCode === 'DUPLICATE_ITEM' ? '📑 ทำซ้ำวัตถุแล้ว' : '📋 วางลงกระดานแล้ว');
+    App.ui.showToast(actionCode === 'DUPLICATE_ITEM' ? '📑' : '📋', actionCode === 'DUPLICATE_ITEM' ? 'ทำซ้ำวัตถุแล้ว' : 'วางลงกระดานแล้ว');
     return true;
   }
 
   function duplicateItem(itemId) {
     const target = itemId ? getItemById(itemId) : getSelectedItem();
-    if (!target) {
-      App.ui.showToast('คลิกเลือกวัตถุก่อนทำซ้ำ');
+    if (!target || target.type === 'eraser_stroke') {
+      App.ui.showToast('📑', 'คลิกเลือกวัตถุก่อนทำซ้ำ');
       return false;
     }
     App.state.clipboard = clone(target);
@@ -1246,19 +1404,20 @@ App.canvas = (function () {
       const id = node.id();
       const snap = getItemById(id);
       if (snap?.locked) {
-        App.ui.showToast('🔒 โน้ตนี้ถูกปักหมุด VIP ไว้ ไม่สามารถลบได้');
+        App.ui.showToast('🔒', 'โน้ตนี้ถูกปักหมุด VIP ไว้ ไม่สามารถลบได้');
         return;
       }
       if (snap) removedSnaps.push(clone(snap));
+      const parentLayer = node.getLayer();
       node.destroy();
+      parentLayer?.batchDraw();
       App.backend.deleteItem(id);
     });
     if (removedSnaps.length) {
       App.history.push({ type: 'delete', before: removedSnaps, after: null, label: 'ลบรายการ' });
-      App.ui.showToast('🗑️ ลบรายการที่เลือกแล้ว');
+      App.ui.showToast('🗑️', 'ลบรายการที่เลือกแล้ว');
     }
     setSelectedItem(null);
-    mainLayer.draw();
   }
 
   function dropRandomSticker(worldPos = null) {
@@ -1299,7 +1458,7 @@ App.canvas = (function () {
 
     App.audio.playSuccess();
     App.inspector.logEvent('EXPORT_PNG', { resolution: '2x', watermark: !App.state.isVip });
-    App.ui.showToast(`📸 บันทึกภาพ chaos-canvas-${App.state.roomSlug}.png แล้ว!`);
+    App.ui.showToast('📸', `บันทึกภาพ chaos-canvas-${App.state.roomSlug}.png แล้ว!`);
   }
 
   return {
